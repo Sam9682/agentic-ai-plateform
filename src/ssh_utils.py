@@ -117,9 +117,24 @@ def is_local_server(server_ip: str) -> bool:
             info[4][0]
             for info in socket.getaddrinfo(socket.gethostname(), None)
         }
-        return ip in local_ips
+        if ip in local_ips:
+            return True
     except OSError:
-        return False
+        pass
+    # Every address bound to a local interface (public/secondary IPs are not
+    # always the primary-route IP nor resolvable from the hostname).
+    return ip in _interface_ips()
+
+
+def _interface_ips() -> set:
+    """Return all IP addresses bound to this host's interfaces (best effort)."""
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=5)
+        if out.returncode == 0:
+            return set(out.stdout.split())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return set()
 
 
 def _repo_root() -> str:

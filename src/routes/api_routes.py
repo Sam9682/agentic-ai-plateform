@@ -14,6 +14,7 @@ from datetime import datetime
 from .. import config_postgres
 from ..config_postgres import DOMAIN, TIMEOUT_GITEA_HTTP_POST, TIMEOUT_SUBPROCESS_RUN, LINUX_USER_INSTALLATION, get_skills_submodule_url, get_skills_folder_name, ssh_target, chown_arg, deployments_prefix, is_under_deployments
 from ..gitea_auth import redact_credential_url
+from ..ssh_utils import is_local_server as _ssh_is_local_server
 
 # Configure logging for API activities
 logger = logging.getLogger(__name__)
@@ -1383,8 +1384,10 @@ def _handle_clone_action(user_id, app_name, git_url, server_id, deployment_path,
         logger.error(f"[DEPLOYMENT API] CLONE - FAILED - Server {server_id} has no usable IP address")
         return jsonify({'error': f'Server {server_id} has no usable IP address'}), 400
 
-    is_local_server = (target_server_ip == current_server_ip or target_server_ip == "127.0.0.1" or target_server_ip == "localhost")
-    
+    is_local_server = (target_server_ip == current_server_ip or _ssh_is_local_server(target_server_ip))
+    logger.info(f"[DEPLOYMENT API] CLONE - target server {server_id} ip={target_server_ip} current_ip={current_server_ip} mode={'local' if is_local_server else 'remote'}")
+    ssh_command = None
+
     # Determine if git_url is GitHub or Gitea/localhost
     is_github = 'github.com' in git_url.lower()
     
@@ -1426,9 +1429,9 @@ def _handle_clone_action(user_id, app_name, git_url, server_id, deployment_path,
             ssh_commands = [
                 f"rm -rf {deployment_path}",
                 f"mkdir -p {deployment_path}",
-                f"cd {os.path.dirname(deployment_path)} && git -c submodule.shared.update=none clone --recurse-submodules {git_url} {os.path.basename(deployment_path)}"
+                f"git -c submodule.shared.update=none clone --recurse-submodules {git_url} {deployment_path}"
             ]
-            ssh_command = f"ssh -o StrictHostKeyChecking=no {ssh_target(LINUX_USER_INSTALLATION, target_server_ip)} '{'; '.join(ssh_commands)}'"
+            ssh_command = f"ssh -o StrictHostKeyChecking=no {ssh_target(LINUX_USER_INSTALLATION, target_server_ip)} '{' && '.join(ssh_commands)}'"
             result = subprocess.run(ssh_command, shell=True, capture_output=True, text=True, timeout=TIMEOUT_SUBPROCESS_RUN)
             logger.info(f"[DEPLOYMENT API] CLONE - GitHub remote: git -c submodule.shared.update=none clone --recurse-submodules {git_url} {deployment_path}")
         else:
@@ -1451,6 +1454,21 @@ def _handle_clone_action(user_id, app_name, git_url, server_id, deployment_path,
         skills_result = _install_skills(deployment_path, is_local_server, target_server_ip, git_env)
         if skills_result.returncode != 0:
             error_msg = f'Skills setup failed: {skills_result.stderr}'
+            logger.error(f"[DEPLOYMENT API] CLONE - FAILED - {error_msg}")
+            return jsonify({'error': error_msg}), 400
+
+        # Verify the repository really landed where app actions will look for it.
+        verify_script = f"test -d {shlex.quote(deployment_path)}/.git && test -e {shlex.quote(deployment_path)}/deployApp.sh"
+        if is_local_server:
+            verify_result = subprocess.run(['sh', '-c', verify_script], capture_output=True, text=True, timeout=60)
+        else:
+            verify_result = subprocess.run(
+                f"ssh -o StrictHostKeyChecking=no {ssh_target(LINUX_USER_INSTALLATION, target_server_ip)} {shlex.quote(verify_script)}",
+                shell=True, capture_output=True, text=True, timeout=60)
+        if verify_result.returncode != 0:
+            error_msg = (f'Clone reported success but {deployment_path} (.git / deployApp.sh) is missing on '
+                         f'{"local host" if is_local_server else target_server_ip}. git stderr: {result.stderr} '
+                         f'skills stderr: {skills_result.stderr}')
             logger.error(f"[DEPLOYMENT API] CLONE - FAILED - {error_msg}")
             return jsonify({'error': error_msg}), 400
         status = 'cloned'
@@ -1525,8 +1543,9 @@ def _handle_clone_action(user_id, app_name, git_url, server_id, deployment_path,
         # test if is_github then display CLONE else SWITCH in the error message
         error_msg = f'Git {"clone" if is_github else "switch"} failed: {result.stderr}'
         logger.error(f"[DEPLOYMENT API] GIT - FAILED - {error_msg}")
-        logger.error(f"[DEPLOYMENT API] GIT - CMD = {ssh_command}")
-        return jsonify({'error': error_msg, 'logs': ssl_result.stdout}), 400
+        if ssh_command:
+            logger.error(f"[DEPLOYMENT API] GIT - CMD = {ssh_command}")
+        return jsonify({'error': error_msg, 'logs': result.stdout}), 400
     
     return jsonify({'message': f'Clone completed for {app_name}', 'status': status, 'logs': ssl_result.stdout}), 202
 
