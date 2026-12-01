@@ -75,6 +75,7 @@ from ..db_health import check_database_health, get_database_stats
 # path and the three preserved public functions (Proxy_Manager, Req 8.1).
 from ..frontend_manager import insert_location_block, remove_location_block, sync_all_locations
 from ..platform_discovery import get_current_server_ip, check_remote_platform, determine_role, update_server_role
+from ..admin_utils import is_admin_username
 
 def create_gitea_user(username, email, password, first_name='', last_name=''):
     """Create user in Gitea server"""
@@ -161,7 +162,7 @@ def database_health():
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     health_status = check_database_health()
@@ -205,7 +206,7 @@ def api_applications():
             (session['user_id'],), fetch_one=True
         )
         
-        if not user or user[0] != 'admin':
+        if not user or not is_admin_username(user[0]):
             return jsonify({'error': 'Admin access required'}), 403
         
         data = request.get_json()
@@ -246,7 +247,7 @@ def api_applications_pdf_data():
         (session['user_id'],), fetch_one=True
     )
 
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     try:
@@ -321,7 +322,7 @@ def api_application_actions(app_id):
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     try:
@@ -414,13 +415,13 @@ def api_users():
             (session['user_id'],), fetch_one=True
         )
         
-        if not user or user[0] != 'admin':
+        if not user or not is_admin_username(user[0]):
             return jsonify({'error': 'Admin access required'}), 403
     
         if request.method == 'GET':
             # Get all users
             users_data = db_manager.execute_query(
-                'SELECT id, username, email, first_name, last_name, suspended, created_at, totp_enabled, twofa_email_enabled FROM users ORDER BY username',
+                'SELECT id, username, email, first_name, last_name, suspended, created_at, totp_enabled, twofa_email_enabled, is_admin FROM users ORDER BY username',
                 fetch_all=True
             )
             users = [{
@@ -432,7 +433,8 @@ def api_users():
                 'suspended': bool(row[5]),
                 'created_at': row[6],
                 'totp_enabled': bool(row[7]) if len(row) > 7 and row[7] is not None else False,
-                'email_2fa_enabled': bool(row[8]) if len(row) > 8 and row[8] is not None else False
+                'email_2fa_enabled': bool(row[8]) if len(row) > 8 and row[8] is not None else False,
+                'is_admin': row[1] == 'admin' or bool(row[9])
             } for row in users_data]
             return jsonify(users)
         
@@ -519,7 +521,7 @@ def api_user_actions(user_id):
             (session['user_id'],), fetch_one=True
         )
         
-        if not user or user[0] != 'admin':
+        if not user or not is_admin_username(user[0]):
             return jsonify({'error': 'Admin access required'}), 403
     
         if request.method == 'PUT':
@@ -530,6 +532,16 @@ def api_user_actions(user_id):
                 db_manager.execute_query('UPDATE users SET suspended = TRUE WHERE id = %s', (user_id,))
             elif action == 'unsuspend':
                 db_manager.execute_query('UPDATE users SET suspended = FALSE WHERE id = %s', (user_id,))
+            elif action in ('grant_admin', 'revoke_admin'):
+                target = db_manager.execute_query('SELECT username FROM users WHERE id = %s', (user_id,), fetch_one=True)
+                if not target:
+                    return jsonify({'error': 'User not found'}), 404
+                grant = action == 'grant_admin'
+                if not grant and (target[0] == 'admin' or user_id == session['user_id']):
+                    return jsonify({'error': 'Cannot revoke admin rights of the built-in admin account or of yourself'}), 400
+                db_manager.execute_query('UPDATE users SET is_admin = %s WHERE id = %s', (grant, user_id))
+                logger.info(f"[USERS API] Admin rights {'granted to' if grant else 'revoked from'} '{target[0]}' (id {user_id}) by user {session['user_id']}")
+                return jsonify({'message': f"Admin rights {'granted' if grant else 'revoked'}", 'is_admin': grant})
             elif action == 'update':
                 username = data.get('username')
                 email = data.get('email')
@@ -569,7 +581,7 @@ def api_user_applications(user_id):
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     try:
@@ -688,7 +700,7 @@ def api_database_table(table_name):
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     # Validate table name to prevent SQL injection
@@ -848,7 +860,7 @@ def api_servers_discover():
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     try:
@@ -880,7 +892,7 @@ def api_servers_add_remote():
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     try:
@@ -950,7 +962,7 @@ def api_servers():
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     if request.method == 'GET':
@@ -1036,7 +1048,7 @@ def api_server_actions(server_id):
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     if request.method == 'PUT':
@@ -1091,7 +1103,7 @@ def api_server_promote(server_id):
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     try:
@@ -1125,7 +1137,7 @@ def api_server_promote_secondary(server_id):
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     try:
@@ -1148,7 +1160,7 @@ def api_server_sync(server_id):
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     try:
@@ -1262,7 +1274,7 @@ def api_database_record(table_name, record_id):
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     # Validate table name
@@ -1693,7 +1705,7 @@ def api_deployments():
                 'SELECT username FROM users WHERE id = %s', 
                 (session['user_id'],), fetch_one=True
             )
-            if not admin_user or admin_user[0] != 'admin':
+            if not admin_user or not is_admin_username(admin_user[0]):
                 logger.error(f"[DEPLOYMENT API] POST - FAILED - Non-admin user {user_id} tried to deploy for user {target_user_id}")
                 return jsonify({'error': 'Admin access required to deploy for other users'}), 403
             
@@ -1792,7 +1804,7 @@ def api_nginx_sync():
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     try:
@@ -1814,7 +1826,7 @@ def api_replication_queue():
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     try:
@@ -1846,7 +1858,7 @@ def api_configuration():
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     if request.method == 'GET':
@@ -1901,7 +1913,7 @@ def api_configuration_actions(param_id):
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     if request.method == 'PUT':
@@ -1950,7 +1962,7 @@ def api_deployments_all():
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         logger.warning(f"[DEPLOYMENTS_ALL] Admin access denied for user {user_id}")
         return jsonify({'error': 'Admin access required'}), 403
     
@@ -1990,7 +2002,7 @@ def api_deployment_delete(deployment_id):
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         logger.warning(f"[DEPLOYMENT_DELETE] Admin access denied for user {user_id}")
         return jsonify({'error': 'Admin access required'}), 403
     
@@ -2032,7 +2044,7 @@ def api_nginx_update_deployment():
         (session['user_id'],), fetch_one=True
     )
     
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         logger.warning(f"[ROUTE_UPDATE] Admin access denied for user {session_user_id}")
         return jsonify({'error': 'Admin access required'}), 403
     
@@ -2177,7 +2189,7 @@ def api_deployment_add_backup(deployment_id):
             (session['user_id'],), fetch_one=True
         )
         
-        if deployment[0] != session['user_id'] and (not user or user[0] != 'admin'):
+        if deployment[0] != session['user_id'] and (not user or not is_admin_username(user[0])):
             logger.warning(f"[DEPLOYMENT_BACKUP] Access denied for user {user_id} to deployment {deployment_id}")
             return jsonify({'error': 'Access denied'}), 403
         
@@ -2233,7 +2245,7 @@ def api_deployment_get_backups(deployment_id):
             (session['user_id'],), fetch_one=True
         )
         
-        if deployment[0] != session['user_id'] and (not user or user[0] != 'admin'):
+        if deployment[0] != session['user_id'] and (not user or not is_admin_username(user[0])):
             logger.warning(f"[DEPLOYMENT_BACKUPS] Access denied for user {user_id} to deployment {deployment_id}")
             return jsonify({'error': 'Access denied'}), 403
         

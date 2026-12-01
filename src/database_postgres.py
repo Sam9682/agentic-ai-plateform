@@ -510,6 +510,18 @@ def init_db():
                 conn.rollback()
                 print(f"[INFO] 2FA migration check: {e}")
 
+            # Apply users.is_admin migration (admin rights granted from the UI)
+            try:
+                migration_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'migration', 'add_user_is_admin.sql')
+                if os.path.exists(migration_path):
+                    with open(migration_path, 'r') as f:
+                        migration_sql = f.read()
+                    cursor.execute(migration_sql)
+                    conn.commit()
+            except Exception as e:
+                conn.rollback()
+                print(f"[INFO] is_admin migration check: {e}")
+
             # Apply serverless jobs migration
             try:
                 migration_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'migration', 'add_serverless_jobs.sql')

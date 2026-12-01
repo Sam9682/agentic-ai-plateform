@@ -11,6 +11,7 @@ import logging
 
 from ..database_postgres import db_manager
 from ..email_service import send_password_reset_email, send_2fa_code_email
+from ..admin_utils import is_admin_username
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ def request_password_reset():
         if not requesting_user:
             return jsonify({'error': 'Authentication required'}), 401
         
-        is_admin = requesting_user[1] == 'admin'
+        is_admin = is_admin_username(requesting_user[1])
         
         # If no target specified, reset own password
         if not target_user_id:
@@ -364,7 +365,7 @@ def disable_2fa():
         (session['user_id'],), fetch_one=True
     )
     
-    is_admin = requesting_user and requesting_user[0] == 'admin'
+    is_admin = requesting_user and is_admin_username(requesting_user[0])
     
     if target_user_id != session['user_id'] and not is_admin:
         return jsonify({'error': 'Admin access required'}), 403
@@ -591,7 +592,7 @@ def get_2fa_admin_status(user_id):
         'SELECT username FROM users WHERE id = %s',
         (session['user_id'],), fetch_one=True
     )
-    if not admin_check or admin_check[0] != 'admin':
+    if not admin_check or not is_admin_username(admin_check[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     user = db_manager.execute_query(

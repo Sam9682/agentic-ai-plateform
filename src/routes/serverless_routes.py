@@ -2,6 +2,7 @@
 from flask import Blueprint, request, jsonify, session
 from ..database_postgres import db_manager
 from ..serverless.config import validate_image_registry, SERVERLESS_CONFIG
+from ..admin_utils import is_admin_username
 import json
 import math
 import os
@@ -51,7 +52,7 @@ def is_admin_user(user_id):
         'SELECT username FROM users WHERE id = %s',
         (user_id,), fetch_one=True
     )
-    return bool(user and user[0] == 'admin')
+    return bool(user and is_admin_username(user[0]))
 
 
 # Map remote agentic-ai-plateform-serverless-brik statuses to local DB statuses

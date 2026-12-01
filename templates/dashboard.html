@@ -11,7 +11,7 @@
     <div id="appsSection" class="tab-content">
         <div class="section-header">
             <h2>{{ get_text('used_applications') }}</h2>
-            {% if username == 'admin' %}
+            {% if is_admin %}
             <button class="btn btn-primary" onclick="showAddAppForm()">{{ get_text('add_new_application') }}</button>
             {% endif %}
         </div>
@@ -52,7 +52,7 @@
                             <a href="{{ app[2] }}" target="_blank" class="btn btn-primary btn-small" id="openBtn-{{ app[1] | replace(' ', '-') | lower }}">🔗 {{ get_text('open_application') }}</a>
                             {% if app[4] %}
                             <button onclick="cloneFromSelectedBranch('{{ app[1] }}', {{ app[6] or 50 }})" class="btn btn-secondary btn-small" id="cloneBtn-{{ app[1] | replace(' ', '-') | lower }}">📥 {{ get_text('clone') }}</button>
-                            {% if username == 'admin' %}
+                            {% if is_admin %}
                             <button onclick="deploy_sh_executionCmdInApp('{{ app[1] }}', '', 'start', null, {{ app[7] or 30 }})" class="btn btn-success btn-small" id="startBtn-{{ app[1] | replace(' ', '-') | lower }}">▶️ {{ get_text('start') }}</button>
                             <button onclick="deploy_sh_executionCmdInApp('{{ app[1] }}', '', 'stop', null, null, {{ app[9] or 10 }})" class="btn btn-danger btn-small" id="stopBtn-{{ app[1] | replace(' ', '-') | lower }}">⏹️ {{ get_text('stop') }}</button>
                             <button onclick="deploy_sh_executionCmdInApp('{{ app[1] }}', '', 'restart')" class="btn btn-warning btn-small" id="restartBtn-{{ app[1] | replace(' ', '-') | lower }}">🔄 {{ get_text('restart') }}</button>
@@ -62,7 +62,7 @@
                             <button onclick="deploy_sh_executionCmdInApp('{{ app[1] }}', '', 'restore_database')" class="btn btn-secondary btn-small" id="restoreDbBtn-{{ app[1] | replace(' ', '-') | lower }}" style="display: none;" title="{{ get_text('restore_db') }}">♻️</button>
                             {% endif %}
                             {% endif %}
-                            {% if username == 'admin' %}
+                            {% if is_admin %}
                             <button onclick="editApp({{ app[0] }}, '{{ app[1] }}', '{{ app[2] }}', '{{ app[3] or '' }}', '{{ app[4] or '' }}', {{ app[6] or 50 }}, {{ app[7] or 'null' }}, {{ app[8] or 'null' }}, {{ app[9] or 'null' }}, {{ app[10] or 'null' }}, '{{ app[11] or 'Not yet deployed' }}')" class="btn btn-secondary btn-small" title="Edit">✏️</button>
                             <button onclick="deleteApp({{ app[0] }}, '{{ app[1] }}')" class="btn btn-danger btn-small" title="Delete">🗑️</button>
                             {% else %}
@@ -84,7 +84,7 @@
     {% endif %}
     
     <!-- Available Applications Section (for non-admin users) -->
-    {% if username != 'admin' %}
+    {% if not is_admin %}
     <div class="section-header" style="margin-top: 40px;">
         <h2>{{ get_text('available_applications') }}</h2>
         <p style="font-size: 14px; color: #666; margin-top: 5px;">Applications that can be requested from your administrator</p>
@@ -99,7 +99,7 @@
     </div>
     {% endif %}
     
-    {% if username == 'admin' %}
+    {% if is_admin %}
     <div id="addAppSection" class="add-app-section" style="display: none;">
         <h3>{{ get_text('add_new_application') }}</h3>
         <form id="addAppForm" class="add-app-form">
@@ -236,7 +236,7 @@
         <div class="billing-submenu" style="margin-bottom: 20px;">
             <button class="btn btn-secondary" onclick="showBillingTab('overview')" id="billingOverviewBtn">{{ get_text('overview') }}</button>
             <button class="btn btn-secondary" onclick="showBillingTab('invoices')" id="billingInvoicesBtn">{{ get_text('invoices') }}</button>
-            {% if username == 'admin' %}
+            {% if is_admin %}
             <button class="btn btn-secondary" onclick="showBillingTab('costs')" id="billingCostsBtn">{{ get_text('manage_costs') }}</button>
             {% endif %}
         </div>
@@ -254,7 +254,7 @@
                         <option value="previous_month">Previous Month</option>
                     </select>
                 </div>
-                {% if username == 'admin' %}
+                {% if is_admin %}
                 <div class="user-selector">
                     <label>User:</label>
                     <select id="billingUser" onchange="loadBillingData()">
@@ -281,7 +281,7 @@
         <div id="billingInvoicesTab" class="billing-tab-content" style="display: none;">
             <h3>{{ get_text('invoices') }}</h3>
             
-            {% if username == 'admin' %}
+            {% if is_admin %}
             <!-- Invoice Generation -->
             <div class="invoice-generation" style="margin-bottom: 20px;">
                 <h4>Generate New Invoice</h4>
@@ -304,7 +304,7 @@
             </div>
         </div>
         
-        {% if username == 'admin' %}
+        {% if is_admin %}
         <!-- Cost Management Tab -->
         <div id="billingCostsTab" class="billing-tab-content" style="display: none;">
             <h3>{{ get_text('application_costs') }}</h3>
@@ -380,7 +380,7 @@
         </div>
     </div>
     
-    {% if username == 'admin' %}
+    {% if is_admin %}
     <div id="usersSection" class="tab-content" style="display: none;">
         <h2>{{ get_text('users') }}</h2>
         <button class="btn btn-primary" onclick="showAddUserForm()">{{ get_text('add_user') }}</button>
@@ -433,7 +433,7 @@
     {% endif %}
     
     <!-- Application Management Section -->
-    {% if username == 'admin' %}
+    {% if is_admin %}
     <div id="appManagementSection" class="tab-content" style="display: none;">
         <div class="section-header">
             <h2>📱 {{ get_text('applications_management') }}</h2>
@@ -541,7 +541,7 @@
     {% endif %}
     
     <!-- Servers Section -->
-    {% if username == 'admin' %}
+    {% if is_admin %}
     <div id="serversSection" class="tab-content" style="display: none;">
         <div class="section-header">
             <h2>{{ get_text('server_management') }}</h2>
@@ -606,7 +606,7 @@
     {% endif %}
     
     <!-- App Orchestrator Section -->
-    {% if username == 'admin' %}
+    {% if is_admin %}
     <div id="orchestratorSection" class="tab-content" style="display: none;">
         <div class="section-header">
             <h2>🎯 {{ get_text('orchestrator') }}</h2>
@@ -692,7 +692,7 @@
     {% endif %}
     
     <!-- Deployments Section -->
-    {% if username == 'admin' %}
+    {% if is_admin %}
     <div id="deploymentsSection" class="tab-content" style="display: none;">
         <h2>Deployments Management</h2>
         
@@ -730,7 +730,7 @@
     {% endif %}
     
     <!-- Database Section -->
-    {% if username == 'admin' %}
+    {% if is_admin %}
     <div id="databaseSection" class="tab-content" style="display: none;">
         <h2>{{ get_text('database_management') }}</h2>
         
@@ -779,7 +779,7 @@
     {% endif %}
     
     <!-- Settings Section -->
-    {% if username == 'admin' %}
+    {% if is_admin %}
     <div id="settingsSection" class="tab-content" style="display: none;">
         <h2>⚙️ Settings</h2>
 
@@ -1224,6 +1224,7 @@
 
 <script src="{{ url_for('static', filename='js/dashboard_functions.js') }}"></script>
 <script>
+const IS_ADMIN = {{ "true" if is_admin else "false" }};
 // Layout toggle function
 function toggleLayout() {
     const dashboardLayout = document.querySelector('.dashboard-layout');
@@ -1411,7 +1412,7 @@ function loadUsers() {
                 return;
             }
             
-            let html = '<table class="users-table"><thead><tr><th>ID</th><th>Username</th><th>Email</th><th>First Name</th><th>Last Name</th><th>Status</th><th>2FA</th><th>Created</th><th>Actions</th></tr></thead><tbody>';
+            let html = '<table class="users-table"><thead><tr><th>ID</th><th>Username</th><th>Email</th><th>First Name</th><th>Last Name</th><th>Status</th><th>Admin</th><th>2FA</th><th>Created</th><th>Actions</th></tr></thead><tbody>';
             users.forEach(user => {
                 const status = user.suspended ? 'Suspended' : 'Active';
                 const statusClass = user.suspended ? 'status-suspended' : 'status-active';
@@ -1423,6 +1424,7 @@ function loadUsers() {
                     <td>${user.first_name || ''}</td>
                     <td>${user.last_name || ''}</td>
                     <td><span class="${statusClass}">${status}</span></td>
+                    <td>${user.is_admin ? '<span style="color:#c0392b;font-weight:bold;">🛡️ Admin</span>' : 'User'}</td>
                     <td>${twofa}</td>
                     <td>${new Date(user.created_at).toLocaleDateString()}</td>
                     <td class="actions">
@@ -1430,6 +1432,7 @@ function loadUsers() {
                         <button onclick="manageUserApps(${user.id}, '${user.username}')" class="btn-small">Apps</button>
                         <button onclick="resetUserPassword(${user.id}, '${user.username}', '${user.email}')" class="btn-small" style="background:#e67e22;color:white;">Reset Password</button>
                         <button onclick="${user.suspended ? 'unsuspendUser' : 'suspendUser'}(${user.id})" class="btn-small">${user.suspended ? 'Unsuspend' : 'Suspend'}</button>
+                        ${(IS_ADMIN && user.username !== 'admin') ? `<button onclick="toggleUserAdmin(${user.id}, '${user.username}', ${user.is_admin})" class="btn-small" style="background:#e74c3c;color:white;font-weight:bold;" title="${user.is_admin ? 'Revoke admin rights' : 'Grant admin rights'}">${user.is_admin ? 'REVOKE ADMIN' : 'ADMIN'}</button>` : ''}
                         ${(user.totp_enabled || user.email_2fa_enabled) ? `<button onclick="adminDisable2FA(${user.id}, '${user.username}')" class="btn-small" style="background:#8e44ad;color:white;">Disable 2FA</button>` : ''}
                         <button onclick="deleteUser(${user.id})" class="btn-small btn-danger">Delete</button>
                     </td>
@@ -1507,6 +1510,25 @@ function unsuspendUser(userId) {
         body: JSON.stringify({action: 'unsuspend'})
     })
     .then(() => loadUsers());
+}
+
+function toggleUserAdmin(userId, username, isAdmin) {
+    if (!IS_ADMIN) return;
+    const msg = isAdmin
+        ? `Revoke admin rights from ${username}?`
+        : `Grant admin rights to ${username}? This user will get full administrator access.`;
+    if (!confirm(msg)) return;
+    fetch(`/api/users/${userId}`, {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({action: isAdmin ? 'revoke_admin' : 'grant_admin'})
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.error) alert('Error: ' + data.error);
+        loadUsers();
+    })
+    .catch(() => alert('Error updating admin rights'));
 }
 
 function deleteUser(userId) {
@@ -2545,7 +2567,7 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // Load available applications for non-admin users
     const username = '{{ username }}';
-    if (username !== 'admin') {
+    if (!IS_ADMIN) {
         loadAvailableApplications();
     }
 });

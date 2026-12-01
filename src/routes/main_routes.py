@@ -4,6 +4,7 @@ import os
 
 # Use PostgreSQL by default
 from ..database_postgres import db_manager
+from ..admin_utils import is_admin_user_id
 from ..config_postgres import DOMAIN, PLTF_NAME, APP_VERSION, LINUX_USER_INSTALLATION
 
 main_bp = Blueprint('main', __name__)
@@ -144,7 +145,7 @@ def shared_gpu_page(server_id):
         return redirect(url_for('main.index'))
 
     # Check if user is admin
-    is_admin = session.get('is_admin', False)
+    is_admin = is_admin_user_id(session.get("user_id"))
     if not is_admin:
         return "Forbidden", 403
 

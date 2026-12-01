@@ -1,6 +1,7 @@
 """API routes for MIG Shared GPU Management"""
 from flask import Blueprint, request, jsonify, session
 from ..database_postgres import db_manager
+from ..admin_utils import is_admin_user_id
 import subprocess
 import os
 import re
@@ -42,7 +43,7 @@ def require_admin():
     if not user_id:
         return jsonify({'error': 'Authentication required'}), 401
 
-    is_admin = session.get('is_admin', False)
+    is_admin = is_admin_user_id(session.get("user_id"))
     if not is_admin:
         return jsonify({'error': 'Admin access required'}), 403
 

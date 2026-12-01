@@ -102,8 +102,14 @@ def create_app():
     @app.context_processor
     def inject_language():
         from datetime import datetime
+        from .admin_utils import is_admin_user_id
+        try:
+            is_admin = is_admin_user_id(session.get('user_id'))
+        except Exception:
+            is_admin = False
         return {
-            'get_text': get_text, 
+            'is_admin': is_admin,
+            'get_text': get_text,
             'current_lang': get_language(),
             'moment': lambda: datetime.now(),
             'PLTF_NAME': PLTF_NAME,

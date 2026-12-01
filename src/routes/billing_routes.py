@@ -8,6 +8,7 @@ from ..config_postgres import get_logs_dir, PLTF_NAME, TRANSLATIONS
 
 # Determine database type based on environment
 from ..database_postgres import db_manager
+from ..admin_utils import is_admin_username
 
 def get_language():
     return session.get('language', 'en')
@@ -60,7 +61,7 @@ def get_billing_activities():
         'SELECT username FROM users WHERE id = %s', 
         (session['user_id'],), fetch_one=True
     )
-    is_admin = user and user[0] == 'admin'
+    is_admin = user and is_admin_username(user[0])
     
     # Calculate date range
     now = datetime.now()
@@ -172,7 +173,7 @@ def get_billing_summary():
         'SELECT username FROM users WHERE id = %s', 
         (session['user_id'],), fetch_one=True
     )
-    is_admin = user and user[0] == 'admin'
+    is_admin = user and is_admin_username(user[0])
     
     # Calculate date range
     now = datetime.now()
@@ -276,7 +277,7 @@ def get_application_costs():
         'SELECT username FROM users WHERE id = %s', 
         (session['user_id'],), fetch_one=True
     )
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     costs_data = db_manager.execute_query('''SELECT a.id, a.name, ac.cost_per_day, ac.updated_at
@@ -305,7 +306,7 @@ def update_application_cost(app_id):
         'SELECT username FROM users WHERE id = %s', 
         (session['user_id'],), fetch_one=True
     )
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     data = request.get_json()
@@ -342,7 +343,7 @@ def get_invoices():
         'SELECT username FROM users WHERE id = %s', 
         (user_id,), fetch_one=True
     )
-    is_admin = user and user[0] == 'admin'
+    is_admin = user and is_admin_username(user[0])
     
     if is_admin:
         # Admin sees all invoices
@@ -386,7 +387,7 @@ def get_billing_users():
         'SELECT username FROM users WHERE id = %s', 
         (session['user_id'],), fetch_one=True
     )
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     # Get all users who have billing activities
@@ -409,7 +410,7 @@ def get_available_months():
         'SELECT username FROM users WHERE id = %s', 
         (session['user_id'],), fetch_one=True
     )
-    is_admin = user and user[0] == 'admin'
+    is_admin = user and is_admin_username(user[0])
     
     if is_admin:
         selected_user = request.args.get('user')
@@ -452,7 +453,7 @@ def generate_invoice():
         'SELECT username FROM users WHERE id = %s', 
         (session['user_id'],), fetch_one=True
     )
-    if not user or user[0] != 'admin':
+    if not user or not is_admin_username(user[0]):
         return jsonify({'error': 'Admin access required'}), 403
     
     data = request.get_json()
@@ -645,7 +646,7 @@ def mark_invoice_paid(invoice_id):
         'SELECT username FROM users WHERE id = %s',
         (user_id,), fetch_one=True
     )
-    is_admin = user and user[0] == 'admin'
+    is_admin = user and is_admin_username(user[0])
     
     if invoice[0] != user_id and not is_admin:
         return jsonify({'error': 'Access denied'}), 403

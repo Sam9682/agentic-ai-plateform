@@ -8,6 +8,7 @@ import socket
 import logging
 from .. import config_postgres
 from ..gitea_auth import redact_credential_url
+from ..admin_utils import is_admin_username
 
 # Configure logging for API activities
 logger = logging.getLogger(__name__)
@@ -50,7 +51,7 @@ def require_admin():
         (session['user_id'],), fetch_one=True
     )
     
-    return user and user[0] == 'admin'
+    return user and is_admin_username(user[0])
 
 @orchestrator_bp.route('/user-applications', methods=['GET'])
 def get_user_applications():

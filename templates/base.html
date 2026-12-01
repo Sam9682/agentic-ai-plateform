@@ -20,7 +20,7 @@
                             <div class="nav-dropdown-content" id="navAppsDropdown">
                                 <a href="javascript:void(0)" onclick="showTab('apps')" id="navAppsDashboard">{{ get_text('am_dashboard') }}</a>
                                 <a href="javascript:void(0)" onclick="showTab('agentControl')" id="navAgentControl">{{ get_text('control_of_applications') }}</a>
-                                {% if username == 'admin' %}
+                                {% if is_admin %}
                                 <a href="javascript:void(0)" onclick="showTab('appManagement')" id="navAppManagement">{{ get_text('applications_management') }}</a>
                                 <a href="javascript:void(0)" onclick="showTab('orchestrator')" id="navAppOrchestrator">{{ get_text('applications_orchestrator') }}</a>
                                 <a href="javascript:void(0)" onclick="showTab('deployments')" id="navDeployments">{{ get_text('deployments_management') }}</a>
@@ -46,7 +46,7 @@
                             </div>
                         </div>
                         <a href="javascript:void(0)" onclick="showTab('security')" id="navSecurity">🔐</a>
-                        {% if username == 'admin' %}
+                        {% if is_admin %}
                         <div class="nav-dropdown">
                             <a href="javascript:void(0)" class="nav-dropdown-btn" onclick="toggleNavDropdown('config')">{{ get_text('configuration') }} ▼</a>
                             <div class="nav-dropdown-content" id="navConfigDropdown">
@@ -103,7 +103,7 @@
                     <span class="mobile-nav-group-label">{{ get_text('applications') }}</span>
                     <a href="javascript:void(0)" onclick="showTab('apps')">{{ get_text('am_dashboard') }}</a>
                     <a href="javascript:void(0)" onclick="showTab('agentControl')">{{ get_text('control_of_applications') }}</a>
-                    {% if username == 'admin' %}
+                    {% if is_admin %}
                     <a href="javascript:void(0)" onclick="showTab('appManagement')">{{ get_text('applications_management') }}</a>
                     <a href="javascript:void(0)" onclick="showTab('orchestrator')">{{ get_text('applications_orchestrator') }}</a>
                     <a href="javascript:void(0)" onclick="showTab('deployments')">{{ get_text('deployments_management') }}</a>
@@ -116,7 +116,7 @@
                     <a href="javascript:void(0)" onclick="showTab('marketplace')">{{ get_text('marketplace') }}</a>
                     <a href="javascript:void(0)" onclick="showTab('billing')">{{ get_text('billing') }}</a>
                     <a href="javascript:void(0)" onclick="showTab('security')">🔐 {{ get_text('account_security') }}</a>
-                    {% if username == 'admin' %}
+                    {% if is_admin %}
                     <span class="mobile-nav-group-label">{{ get_text('configuration') }}</span>
                     <a href="javascript:void(0)" onclick="showTab('users')">{{ get_text('user_management') }}</a>
                     <a href="javascript:void(0)" onclick="showTab('servers')">{{ get_text('server_management') }}</a>
