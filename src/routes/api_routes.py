@@ -15,6 +15,7 @@ from .. import config_postgres
 from ..config_postgres import DOMAIN, TIMEOUT_GITEA_HTTP_POST, TIMEOUT_SUBPROCESS_RUN, LINUX_USER_INSTALLATION, get_skills_submodule_url, get_skills_folder_name, ssh_target, chown_arg, deployments_prefix, is_under_deployments
 from ..gitea_auth import redact_credential_url
 from ..ssh_utils import is_local_server as _ssh_is_local_server
+from ..env_template import sync_env_from_example
 
 # Configure logging for API activities
 logger = logging.getLogger(__name__)
@@ -1491,7 +1492,19 @@ def _handle_clone_action(user_id, app_name, git_url, server_id, deployment_path,
             (user_id,), fetch_one=True
         )
         user_name = user_result[0] if user_result else f'user_{user_id}'
-        
+
+        # Instantiate / complete the app's .env from its .env.example
+        # (platform values such as DOMAIN are filled in automatically).
+        env_overrides = {'DOMAIN': DOMAIN}
+        try:
+            env_ssh_prefix = None if is_local_server else \
+                f"ssh -o StrictHostKeyChecking=no {ssh_target(LINUX_USER_INSTALLATION, target_server_ip)}"
+            env_sync_msg = sync_env_from_example(deployment_path, env_overrides, ssh_prefix=env_ssh_prefix)
+            logger.info(f"[DEPLOYMENT API] CLONE - {env_sync_msg} ({deployment_path})")
+        except Exception as e:
+            env_sync_msg = f'.env generation from .env.example failed: {e}'
+            logger.warning(f"[DEPLOYMENT API] CLONE - {env_sync_msg}")
+
         # Publish the Traefik route after a successful clone
         try:
             user_app = db_manager.execute_query(
@@ -1546,6 +1559,7 @@ def _handle_clone_action(user_id, app_name, git_url, server_id, deployment_path,
             def generate_clone_response():
                 yield f"data: {json.dumps({'chunk': f'Clone completed successfully for {app_name}'})}\n\n"
                 yield f"data: {json.dumps({'chunk': f'Repository cloned to: {deployment_path}'})}\n\n"
+                yield f"data: {json.dumps({'chunk': env_sync_msg})}\n\n"
                 yield f"data: {json.dumps({'chunk': ssl_result.stdout})}\n\n"
                 yield f"data: {json.dumps({'done': True, 'success': True})}\n\n"
             return Response(stream_with_context(generate_clone_response()), mimetype='text/event-stream',
@@ -1559,7 +1573,8 @@ def _handle_clone_action(user_id, app_name, git_url, server_id, deployment_path,
             logger.error(f"[DEPLOYMENT API] GIT - CMD = {ssh_command}")
         return jsonify({'error': error_msg, 'logs': result.stdout}), 400
     
-    return jsonify({'message': f'Clone completed for {app_name}', 'status': status, 'logs': ssl_result.stdout}), 202
+    return jsonify({'message': f'Clone completed for {app_name}', 'status': status,
+                    'logs': f"{env_sync_msg}\n{ssl_result.stdout}"}), 202
 
 def _handle_app_action(user_id, app_name, action, data):
     """Handle application lifecycle actions (start, stop, restart, ps, logs)"""
