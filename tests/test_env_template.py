@@ -24,9 +24,22 @@ def test_no_change_returns_none():
     assert merge_env(EXAMPLE, env, {'DOMAIN': 'd.io'}) is None
 
 
-def test_override_not_added_if_absent_from_example():
+def test_domain_added_when_absent_from_example():
     out = merge_env("PORT=1\n", None, {'DOMAIN': 'd.io'})
-    assert out == "PORT=1\n"
+    assert out.splitlines()[0] == "PORT=1"
+    assert "DOMAIN=d.io" in out.splitlines()
+
+
+def test_domain_added_when_only_commented_in_example():
+    out = merge_env("# DOMAIN=example.com\nPORT=1\n", None, {'DOMAIN': 'd.io'})
+    assert "DOMAIN=d.io" in out.splitlines()
+
+
+def test_domain_added_to_existing_env_without_domain():
+    out = merge_env("PORT=1\n", "PORT=2\n", {'DOMAIN': 'd.io'})
+    lines = out.splitlines()
+    assert "PORT=2" in lines and "DOMAIN=d.io" in lines
+    assert merge_env("PORT=1\n", out, {'DOMAIN': 'd.io'}) is None  # idempotent
 
 
 def test_export_prefix_and_local_sync(tmp_path):

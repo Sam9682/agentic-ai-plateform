@@ -4,9 +4,9 @@ Rules applied by :func:`merge_env`:
 
 * every ``KEY=...`` declared in ``.env.example`` but absent from ``.env`` is
   appended to ``.env`` (with its example value);
-* keys the platform knows (e.g. ``DOMAIN``) are instantiated with the platform
-  value whenever ``.env.example`` declares them, overwriting a stale value
-  already in ``.env``;
+* keys the platform knows (e.g. ``DOMAIN`` from ``conf/deploy.ini``) are always
+  written with the platform value, overwriting a stale value already in
+  ``.env``, and appended when neither file declares them;
 * every other line already present in ``.env`` is kept untouched, so values a
   user customised survive a re-clone / git switch.
 """
@@ -39,10 +39,8 @@ def merge_env(example_text, env_text, overrides):
 
     ``env_text`` is None when ``.env`` does not exist yet.
     """
-    overrides = {k: v for k, v in (overrides or {}).items() if v is not None}
+    to_instantiate = {k: v for k, v in (overrides or {}).items() if v not in (None, '')}
     example_lines = example_text.splitlines()
-    example_keys = [k for k in (_key_of(l) for l in example_lines) if k]
-    to_instantiate = {k: overrides[k] for k in example_keys if k in overrides}
 
     def render(line):
         key = _key_of(line)
@@ -50,10 +48,7 @@ def merge_env(example_text, env_text, overrides):
             return f"{key}={_format_value(to_instantiate[key])}"
         return line
 
-    if env_text is None:
-        return '\n'.join(render(l) for l in example_lines) + '\n'
-
-    env_lines = env_text.splitlines()
+    env_lines = env_text.splitlines() if env_text is not None else []
     present = set()
     new_lines = []
     for line in env_lines:
@@ -62,21 +57,36 @@ def merge_env(example_text, env_text, overrides):
             present.add(key)
         new_lines.append(render(line))
 
-    missing = []
-    seen = set()
-    for line in example_lines:
-        key = _key_of(line)
-        if key and key not in present and key not in seen:
-            seen.add(key)
-            missing.append(render(line))
-    if missing:
+    if env_text is None:
+        # Fresh .env: start from a full copy of .env.example (comments included).
+        new_lines = [render(l) for l in example_lines]
+        present = {k for k in (_key_of(l) for l in example_lines) if k}
+    else:
+        missing = []
+        for line in example_lines:
+            key = _key_of(line)
+            if key and key not in present:
+                present.add(key)
+                missing.append(render(line))
+        if missing:
+            if new_lines and new_lines[-1].strip():
+                new_lines.append('')
+            new_lines.append(f'# Added automatically from {ENV_EXAMPLE_FILE}')
+            new_lines.extend(missing)
+
+    # Platform values (e.g. DOMAIN from conf/deploy.ini) are always present in
+    # .env, even when .env.example does not declare them.
+    platform = [f"{k}={_format_value(v)}" for k, v in to_instantiate.items() if k not in present]
+    if platform:
         if new_lines and new_lines[-1].strip():
             new_lines.append('')
-        new_lines.append(f'# Added automatically from {ENV_EXAMPLE_FILE}')
-        new_lines.extend(missing)
+        new_lines.append('# Platform settings (from conf/deploy.ini)')
+        new_lines.extend(platform)
 
     new_text = '\n'.join(new_lines) + '\n'
-    return None if new_text == (env_text if env_text.endswith('\n') else env_text + '\n') else new_text
+    if env_text is not None and new_text == (env_text if env_text.endswith('\n') else env_text + '\n'):
+        return None
+    return new_text
 
 
 def sync_env_from_example(deployment_path, overrides, ssh_prefix=None, timeout=60):
