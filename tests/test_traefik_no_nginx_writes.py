@@ -150,7 +150,7 @@ class _StubDbManager:
     """Minimal db_manager stub for sync_all_locations.
 
     ``sync_all_locations`` only calls ``execute_query(sql, fetch_all=True)`` and
-    expects a list of ``(username, name, url)`` rows.
+    expects a list of ``(username, name, url, http_port)`` rows.
     """
 
     def __init__(self, rows):
@@ -167,7 +167,7 @@ _DNS_LABEL = st.text(
 _URL = st.builds(
     lambda host, port: f"https://{host}:{port}",
     st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789-", min_size=1, max_size=20),
-    st.integers(min_value=2, max_value=65535),
+    st.integers(min_value=1, max_value=65534),
 )
 
 # A single operation is one of the three public calls with generated args.
@@ -182,7 +182,11 @@ _REMOVE = st.builds(
 _SYNC = st.builds(
     lambda rows: ("sync", rows),
     st.lists(
-        st.builds(lambda u, a, url: (u, a, url), _DNS_LABEL, _DNS_LABEL, _URL),
+        st.builds(
+            lambda u, a, url, hp: (u, a, url, hp),
+            _DNS_LABEL, _DNS_LABEL, _URL,
+            st.integers(min_value=1, max_value=65534),
+        ),
         min_size=0, max_size=5,
     ),
 )

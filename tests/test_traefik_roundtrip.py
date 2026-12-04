@@ -32,9 +32,9 @@ from src import frontend_manager  # noqa: E402
 _NAME = st.text(
     alphabet="abcdefghijklmnopqrstuvwxyz0123456789-", min_size=1, max_size=20
 )
-# Valid port range. ``_backend_http_port`` computes ``port - 1`` from the stored
-# HTTPS port, so keep the minimum at 2 to stay within a valid backend port.
-_PORT = st.integers(min_value=2, max_value=65535)
+# Valid port range. ``_backend_http_port`` computes ``port + 1`` from the stored
+# HTTPS port, so cap the maximum at 65534 to stay within a valid backend port.
+_PORT = st.integers(min_value=1, max_value=65534)
 
 
 def _dir_file_set(path):

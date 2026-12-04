@@ -59,11 +59,12 @@ _IDENT = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789-", min_size=1, m
 
 @st.composite
 def app_sets(draw):
-    """Generate a list of (user, app, url) rows with unique (user, app) keys.
+    """Generate a list of (user, app, url, http_port) rows with unique keys.
 
     Uniqueness of (user, app) makes the expected set of route files
     well-defined: exactly one app-{user}-{app}.yml per DB app. The url carries a
-    host:port so the Proxy_Manager can derive the backend from it.
+    host:port for the backend host; ``http_port`` is the authoritative backend
+    port the Proxy_Manager now uses (independent of the URL port).
     """
     pairs = draw(
         st.lists(
@@ -75,9 +76,10 @@ def app_sets(draw):
     )
     rows = []
     for user, app in pairs:
-        port = draw(st.integers(min_value=1025, max_value=65535))
+        port = draw(st.integers(min_value=1025, max_value=65534))
+        http_port = draw(st.integers(min_value=1025, max_value=65534))
         url = f"https://{user}-{app}:{port}"
-        rows.append((user, app, url))
+        rows.append((user, app, url, http_port))
     return rows
 
 
@@ -91,7 +93,7 @@ def _active_app_files(dynamic_dir):
 
 def _expected_app_files(rows):
     """Return the expected set of app-*.yml basenames for the DB rows."""
-    return {f"app-{user}-{app}.yml" for user, app, _url in rows}
+    return {f"app-{user}-{app}.yml" for user, app, _url, _http_port in rows}
 
 
 @settings(max_examples=150, deadline=None)

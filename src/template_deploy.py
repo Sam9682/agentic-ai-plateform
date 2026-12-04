@@ -270,8 +270,13 @@ class TemplateDeployService:
             )
 
         # Step 6: publish the app's Traefik route via the Proxy_Manager (Req 8.3).
+        # The backend port is the allocated HTTP port (app_ports[0]); the access
+        # URL is path-based and carries no port, so it must be passed explicitly.
         try:
-            self.nginx.insert_location_block(user_name, app_name, access_url, access_url)
+            self.nginx.insert_location_block(
+                user_name, app_name, access_url, access_url,
+                backend_port=app_ports[0],
+            )
         except Exception as exc:
             logger.error("Proxy_Manager insert_location_block failed for '%s': %s", app_name, exc)
             # Roll back orchestrator + records so no partial resources remain

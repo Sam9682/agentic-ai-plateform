@@ -76,22 +76,22 @@ def sync_job_from_remote(job_id, target_link):
     if not target_link:
         return None
 
-    # Build the remote URL: target_link is like https://agentic-ai-plateform.com:6133
+    # Build the remote URL: target_link is like https://agentic-ai-plateform.com:6132
     # The remote API is at {target_link}/jobs/{job_id}
-    # But user's curl shows http://agentic-ai-plateform.com:6132/jobs/{id} - use HTTP port
-    # Convert https to http and port-1 for the API endpoint, or just try as-is
+    # But user's curl shows http://agentic-ai-plateform.com:6133/jobs/{id} - use HTTP port
+    # Convert https to http and port+1 for the API endpoint, or just try as-is
     remote_url = f"{target_link}/jobs/{job_id}"
 
     # Also try HTTP variant (the remote brik typically serves on HTTP)
     http_url = remote_url.replace("https://", "http://")
-    # Adjust port: if HTTPS port (e.g. 6133), the HTTP port is one less (6132)
+    # Adjust port: if HTTPS port (e.g. 6132), the HTTP port is one more (6133)
     try:
         parts = http_url.split(":")
         if len(parts) == 3:  # http://domain:port/path
             port_and_path = parts[2]
             port_str = port_and_path.split("/")[0]
             port = int(port_str)
-            http_port = port - 1  # HTTP is one below HTTPS
+            http_port = port + 1  # HTTP is one above HTTPS
             http_url = f"{parts[0]}:{parts[1]}:{http_port}/{'/'.join(port_and_path.split('/')[1:])}"
     except (ValueError, IndexError):
         pass

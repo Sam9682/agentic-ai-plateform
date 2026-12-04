@@ -639,7 +639,9 @@ def api_user_applications(user_id):
                         (user_id,), fetch_one=True
                     )
                     user_name = user_result[0] if user_result else f'user_{user_id}'
-                    insert_location_block(user_name, app_name, url, url)
+                    insert_location_block(
+                        user_name, app_name, url, url, backend_port=app_ports[0]
+                    )
                     logger.info(f"Traefik route added for user {user_name} app {app_name}")
                 except Exception as e:
                     logger.warning(f"Failed to update Traefik route: {e}")
@@ -1508,11 +1510,14 @@ def _handle_clone_action(user_id, app_name, git_url, server_id, deployment_path,
         # Publish the Traefik route after a successful clone
         try:
             user_app = db_manager.execute_query(
-                'SELECT url FROM user_applications WHERE user_id = %s AND application_id = (SELECT id FROM applications WHERE name = %s)',
+                'SELECT url, http_port FROM user_applications WHERE user_id = %s AND application_id = (SELECT id FROM applications WHERE name = %s)',
                 (user_id, app_name), fetch_one=True
             )
             if user_app and user_app[0]:
-                insert_location_block(user_name, app_name, user_app[0], user_app[0])
+                insert_location_block(
+                    user_name, app_name, user_app[0], user_app[0],
+                    backend_port=user_app[1],
+                )
                 logger.info(f"Traefik route updated for user {user_name} app {app_name}")
         except Exception as e:
             logger.warning(f"Failed to update Traefik route after clone: {e}")
@@ -2081,8 +2086,21 @@ def api_nginx_update_deployment():
             logger.error(f"[ROUTE_UPDATE] Missing parameters: user_name={user_name}, app={app_name}, url={deployment_url}")
             return jsonify({'error': 'user_name, app_name, and deployment_url are required'}), 400
         
+        # Resolve the authoritative backend HTTP port from the DB so the route
+        # does not depend on a URL-derived (and possibly wrong) port.
+        port_row = db_manager.execute_query(
+            'SELECT ua.http_port FROM user_applications ua '
+            'JOIN applications a ON a.id = ua.application_id '
+            'WHERE ua.user_id = %s AND a.name = %s',
+            (user_id, app_name), fetch_one=True
+        )
+        backend_port = port_row[0] if port_row else None
+
         # Write/overwrite the application's Traefik route (insert is idempotent)
-        if insert_location_block(user_name, app_name, deployment_url, user_appli_url):
+        if insert_location_block(
+            user_name, app_name, deployment_url, user_appli_url,
+            backend_port=backend_port,
+        ):
             logger.info(f"[ROUTE_UPDATE] SUCCESS - Traefik route updated for user {user_name}, app {app_name}")
             return jsonify({'message': f'Traefik route updated for {app_name}'})
         else:

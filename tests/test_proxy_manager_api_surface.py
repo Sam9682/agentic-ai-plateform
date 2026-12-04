@@ -42,19 +42,25 @@ def test_functions_are_importable_and_callable():
 
 
 def test_insert_location_block_signature():
-    """``insert_location_block`` keeps its 4 positional parameters.
+    """``insert_location_block`` keeps its 4 positional parameters plus an
+    optional ``backend_port`` keyword.
 
     Validates: Requirements 8.1
     """
     params = list(inspect.signature(insert_location_block).parameters.values())
     names = [p.name for p in params]
-    assert names == ["user_name", "app_name", "deployment_url", "user_appli_url"]
-    assert len(params) == 4
-    for p in params:
+    assert names == [
+        "user_name", "app_name", "deployment_url", "user_appli_url",
+        "backend_port",
+    ]
+    assert len(params) == 5
+    for p in params[:4]:
         assert p.kind in (
             inspect.Parameter.POSITIONAL_ONLY,
             inspect.Parameter.POSITIONAL_OR_KEYWORD,
         )
+    # ``backend_port`` is optional so existing 4-arg callers keep working.
+    assert params[4].default is None
 
 
 def test_remove_location_block_signature():

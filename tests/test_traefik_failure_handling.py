@@ -47,7 +47,7 @@ _DOMAIN = st.lists(_DNS_LABEL, min_size=1, max_size=3).map(".".join)
 _URL = st.builds(
     lambda host, port: f"https://{host}:{port}",
     _DNS_LABEL,
-    st.integers(min_value=2, max_value=65535),
+    st.integers(min_value=1, max_value=65534),
 )
 
 # How the write is forced to fail. Each mode breaks ``_write_route_file`` at a

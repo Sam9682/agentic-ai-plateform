@@ -68,14 +68,15 @@ def _backend_http_port(user_appli_url: str) -> int:
 
     The port is derived from the stored application URL, never scraped from a
     running container (no ``docker ps``). Application URLs are stored using the
-    HTTPS scheme/port (the second entry of each HTTP/HTTPS port pair); the HTTP
-    port is always one below it. When the URL carries no port we fall back to
-    the conventional plain-HTTP port 80.
+    HTTPS scheme/port (the first entry of each HTTP/HTTPS port pair); the HTTP
+    port is always one above it (``HTTPS_PORT = base + 0``, ``HTTP_PORT =
+    base + 1``). When the URL carries no port we fall back to the conventional
+    plain-HTTP port 80.
     """
     _host, port = _host_and_port_from_url(user_appli_url)
     if port is None:
         return 80
-    return port - 1 if port > 0 else port
+    return port + 1 if port > 0 else port
 
 
 def _route_file_path(user_name: str, app_name: str) -> str:
@@ -222,7 +223,8 @@ def _host_and_port_from_url(user_appli_url: str) -> Tuple[Optional[str], Optiona
         return (None, None)
 
 
-def insert_location_block(user_name: str, app_name: str, deployment_url: str, user_appli_url: str) -> bool:
+def insert_location_block(user_name: str, app_name: str, deployment_url: str,
+                          user_appli_url: str, backend_port: Optional[int] = None) -> bool:
     """Apply an application's Traefik route (file provider).
 
     Derives the Prefix_Path, the backend host/port, and the platform domain,
@@ -231,10 +233,12 @@ def insert_location_block(user_name: str, app_name: str, deployment_url: str, us
     file watcher hot-applies the change; there is no validation/reload step.
 
     The backend host is the app container's network alias on
-    ``swautomorph-shared`` (the hostname carried by ``user_appli_url``); the
-    backend port is the internal HTTP port derived at deploy time from the URL
-    (:func:`_backend_http_port`), never scraped from ``docker ps``. The router
-    ``Host(...)`` rule uses the platform ``DOMAIN``.
+    ``swautomorph-shared`` (the hostname carried by ``user_appli_url``). The
+    backend port is the authoritative ``user_applications.http_port`` recorded
+    at deploy time and passed in as ``backend_port``; it is never scraped from
+    ``docker ps``. When ``backend_port`` is omitted (legacy callers) it falls
+    back to :func:`_backend_http_port`, which derives it from the URL. The
+    router ``Host(...)`` rule uses the platform ``DOMAIN``.
 
     Returns ``True`` on success. Any exception is caught, logged, and converted
     to ``False`` so callers run their existing rollback handling (Req 8.6).
@@ -248,7 +252,8 @@ def insert_location_block(user_name: str, app_name: str, deployment_url: str, us
             )
             return False
 
-        backend_port = _backend_http_port(user_appli_url)
+        if backend_port is None:
+            backend_port = _backend_http_port(user_appli_url)
 
         config = _build_route_config(
             user_name, app_name, backend_host, backend_port, DOMAIN
@@ -283,24 +288,30 @@ def sync_all_locations(db_manager) -> bool:
     Queries every ``user_applications`` row that carries a non-empty URL and,
     for each, writes/overwrites the per-app route file
     ``traefik/dynamic/app-{user}-{app}.yml`` (via :func:`insert_location_block`,
-    which derives the backend host/port and builds the route config). Any
-    existing ``app-*.yml`` file that no longer corresponds to a current DB app
-    is deleted so the directory matches the database exactly; ``tls.yml`` and
-    ``secondary-domains.yml`` are never touched.
+    which builds the route config). Any existing ``app-*.yml`` file that no
+    longer corresponds to a current DB app is deleted so the directory matches
+    the database exactly; ``tls.yml`` and ``secondary-domains.yml`` are never
+    touched.
+
+    The backend port for each route is the row's ``http_port`` column — the
+    authoritative deploy-time contract — not a value derived from the URL. This
+    is essential because the fleet mixes two port layouts (some apps publish
+    ``http = https + 1``, others ``http = https - 1``) and path-based apps carry
+    no port in their URL at all; only the DB column is correct for every app.
 
     Per-app failures are isolated: a single bad app is logged and skipped, the
     remaining apps are still reconciled, and the function returns ``False`` if
-    any app failed (otherwise ``True``). Stale-port reconciliation is
-    intentionally gone — ports now come from the deploy-time contract, not from
-    live containers, so no ``docker ps`` discovery or DB rewrite is performed.
+    any app failed (otherwise ``True``). No ``docker ps`` discovery or DB
+    rewrite is performed.
 
     Running this twice against the same database is idempotent: the second run
     produces the same directory contents.
     """
     try:
-        # Get all user applications with URLs (same SELECT as before).
+        # Fetch the URL (for the backend host) and the authoritative backend
+        # HTTP port recorded at deploy time.
         apps = db_manager.execute_query("""
-            SELECT u.username, a.name, ua.url
+            SELECT u.username, a.name, ua.url, ua.http_port
             FROM user_applications ua
             JOIN applications a ON ua.application_id = a.id
             JOIN users u ON ua.user_id = u.id
@@ -324,9 +335,11 @@ def sync_all_locations(db_manager) -> bool:
         desired_files = set()
         for app in apps:
             try:
-                user_name, app_name, url = app
+                user_name, app_name, url, http_port = app
                 desired_files.add(_route_file_path(user_name, app_name))
-                if not insert_location_block(user_name, app_name, url, url):
+                if not insert_location_block(
+                    user_name, app_name, url, url, backend_port=http_port
+                ):
                     logger.error(
                         "Failed to sync Traefik route for %s/%s", user_name, app_name
                     )
