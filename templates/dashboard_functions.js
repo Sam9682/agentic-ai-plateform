@@ -1440,7 +1440,8 @@ async function loadAgentControl() {
         // dashboard would otherwise show nothing until that scanner has run.
         const response = await fetch('/api/agent-control/containers?live=1', {
             method: 'GET',
-            credentials: 'same-origin'
+            credentials: 'same-origin',
+            cache: 'no-store'   // never show a stale container state
         });
 
         if (response.status === 401) {
@@ -1455,6 +1456,15 @@ async function loadAgentControl() {
 
         const data = await response.json();
         const rows = renderAgentRows(data && data.containers);
+        // Keep the server / container ids alongside each row: the group STOP
+        // action needs them to target the right containers (renderAgentRows
+        // keeps its baseline display shape).
+        const rawContainers = (data && Array.isArray(data.containers)) ? data.containers : [];
+        rows.forEach(function (r, i) {
+            const c = rawContainers[i] || {};
+            r.serverId = c.server_id;
+            r.containerId = c.container_id || '';
+        });
 
         // Per-server error banner surfacing unreachable servers (Req 4.6).
         let banner = '';
@@ -1479,6 +1489,19 @@ async function loadAgentControl() {
 // Last fetched Control-of-Applications rows plus the active header filters.
 // An empty filter value means "All".
 const _agentControlState = { rows: [], banner: '', user: '', application: '' };
+
+/**
+ * Base application name from a compose project name: the platform deploys
+ * each instance as `<app>-<user_id>-<port>` (e.g. `ai-staticwebsite-0-6012`,
+ * `opcp-workspace-1-6124`); strip that trailing `-<n>-<n>` suffix so the
+ * filter offers `ai-staticwebsite` / `opcp-workspace`. Names without the
+ * suffix are returned unchanged.
+ */
+function agentControlBaseAppName(application) {
+    const name = application || '';
+    const base = name.replace(/-\d+-\d+$/, '');
+    return base || name;
+}
 
 /** Sorted, de-duplicated, non-empty values (case-insensitive order). */
 function _agentControlUniqueSorted(values) {
@@ -1509,7 +1532,7 @@ function renderAgentControlView() {
     const appSource = state.user
         ? allRows.filter(function (r) { return r.owner === state.user; })
         : allRows;
-    const apps = _agentControlUniqueSorted(appSource.map(function (r) { return r.application; }));
+    const apps = _agentControlUniqueSorted(appSource.map(function (r) { return agentControlBaseAppName(r.application); }));
     if (state.application && apps.indexOf(state.application) === -1) state.application = '';
 
     function options(values, selected) {
@@ -1532,7 +1555,7 @@ function renderAgentControlView() {
 
     const rows = allRows.filter(function (r) {
         if (state.user && r.owner !== state.user) return false;
-        if (state.application && r.application !== state.application) return false;
+        if (state.application && agentControlBaseAppName(r.application) !== state.application) return false;
         return true;
     });
 
@@ -1635,15 +1658,18 @@ function buildAgentControlTable(rows) {
 }
 
 /**
- * Stop a whole Compose application from the Control_View by reusing the existing
- * application-level STOP action (POST /api/deployments). Mirrors the
- * deployTemplate / sandboxAction pattern in this file.
+ * Stop a whole Compose application from the Control_View.
  *
- * Guards against an empty application name (Req 3.4) so no request is sent. Sends
- * `{ action: 'STOP', application_name }` with same-origin credentials (Req 3.2).
- * On a non-ok response or a thrown error, surfaces an inline message at the top of
- * `#agentControlContent` WITHOUT refreshing, leaving the current table in place so
- * the operator keeps context (Req 3.6). On success, re-renders via loadAgentControl
+ * Collects every container of the application group (from the last fetched
+ * rows) and POSTs them to `/api/agent-control/stop`, which runs `docker stop`
+ * on each container's managed server. (The former `/api/deployments` STOP path
+ * looked the compose project name up as a deployment of the *logged-in* user,
+ * found nothing for other users' instances and answered 202, so nothing was
+ * stopped while the UI refreshed as if it had succeeded.)
+ *
+ * Guards against an empty application name (Req 3.4) so no request is sent.
+ * On a failure, surfaces an inline message at the top of `#agentControlContent`
+ * WITHOUT refreshing (Req 3.6). On success, re-renders via loadAgentControl
  * (Req 3.5).
  *
  * @param {string} applicationName - the row's application (compose project) name.
@@ -1651,28 +1677,34 @@ function buildAgentControlTable(rows) {
 async function stopAgentApplication(applicationName) {
     if (!applicationName) return;                       // guard (Req 3.4)
     const content = document.getElementById('agentControlContent');
+    function showError(msg) {
+        if (content) {
+            content.insertAdjacentHTML('afterbegin',
+                '<p style="color:red;">⛔ Stop failed' + (msg ? ': ' + escapeHtml(msg) : '.') + '</p>');
+        }                                               // Req 3.6
+    }
+    const targets = (_agentControlState.rows || [])
+        .filter(function (r) { return r.application === applicationName && r.containerId && r.serverId != null; })
+        .map(function (r) { return { server_id: r.serverId, container_id: r.containerId }; });
+    if (targets.length === 0) {
+        showError('no container found for ' + applicationName);
+        return;
+    }
     try {
-        const response = await fetch('/api/deployments', {
+        const response = await fetch('/api/agent-control/stop', {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'STOP', application_name: applicationName })
+            body: JSON.stringify({ containers: targets })
         });                                             // Req 3.2
         const data = await response.json().catch(function () { return {}; });
-        if (!response.ok) {
-            if (content) {
-                content.insertAdjacentHTML('afterbegin',
-                    '<p style="color:red;">⛔ Stop failed: '
-                    + escapeHtml((data && data.error) || 'Unknown error') + '</p>');
-            }                                           // Req 3.6
+        if (!response.ok || !data || data.success !== true) {
+            showError((data && data.error) || ('HTTP ' + response.status));
             return;
         }
         await loadAgentControl();                       // refresh (Req 3.5)
     } catch (err) {
-        if (content) {
-            content.insertAdjacentHTML('afterbegin',
-                '<p style="color:red;">⛔ Stop failed.</p>'); // Req 3.6
-        }
+        showError('');
     }
 }
 

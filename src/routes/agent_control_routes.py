@@ -25,6 +25,7 @@ fallback), mirroring ``sandbox_routes.py`` / ``templates_routes.py``.
 """
 
 import logging
+import re
 
 from flask import Blueprint, jsonify, request, session
 
@@ -128,4 +129,83 @@ def list_containers():
             c for c in payload['containers']
             if c.get('owner') and c['owner'].get('user_id') == viewer_id
         ]
-    return jsonify(payload), 200
+    response = jsonify(payload)
+    # A live scan must never be served from a browser/proxy cache, otherwise a
+    # stopped container keeps showing as "running" after a refresh.
+    response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    response.headers['Pragma'] = 'no-cache'
+    return response, 200
+
+
+# Docker container id or name: hex id, or [a-zA-Z0-9][a-zA-Z0-9_.-]* name.
+_CONTAINER_REF_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$')
+
+
+@agent_control_bp.route('/agent-control/stop', methods=['POST'])
+@role_required("admin")
+def stop_containers():
+    """Stop the given containers on their managed servers (``docker stop``).
+
+    Body: ``{"containers": [{"server_id": <int>, "container_id": "<id|name>"}]}``
+    -- typically every container of one application group of the Control of
+    Applications page. The server IP is resolved from the ``servers`` table
+    (never trusted from the client) and each container is stopped through
+    :func:`src.agent_control_service.actuate`.
+
+    Returns 200 when every container stopped, 400 on a malformed body, 502 when
+    at least one stop failed (with per-container results).
+    """
+    data = request.get_json(silent=True) or {}
+    items = data.get('containers')
+    if not isinstance(items, list) or not items:
+        return jsonify({'success': False, 'error': 'No containers to stop'}), 400
+
+    targets = []
+    for item in items:
+        if not isinstance(item, dict):
+            return jsonify({'success': False, 'error': 'Invalid container entry'}), 400
+        try:
+            server_id = int(item.get('server_id'))
+        except (TypeError, ValueError):
+            return jsonify({'success': False, 'error': 'Invalid server_id'}), 400
+        ref = item.get('container_id')
+        if not isinstance(ref, str) or not _CONTAINER_REF_RE.match(ref):
+            return jsonify({'success': False, 'error': 'Invalid container_id'}), 400
+        targets.append((server_id, ref))
+
+    from ..database_postgres import db_manager
+
+    server_ips = {}
+    results = []
+    all_ok = True
+    for server_id, ref in targets:
+        if server_id not in server_ips:
+            row = db_manager.execute_query(
+                'SELECT server_ip FROM servers WHERE id = %s',
+                (server_id,), fetch_one=True,
+            )
+            server_ips[server_id] = row[0] if row else None
+        server_ip = server_ips[server_id]
+        if not server_ip:
+            all_ok = False
+            results.append({'server_id': server_id, 'container_id': ref,
+                            'success': False, 'error': 'Unknown server'})
+            continue
+        try:
+            ok, _out, err = svc.actuate(server_ip, ref, 'stop')
+        except Exception as exc:  # noqa: BLE001 - report per container
+            ok, err = False, str(exc)
+        if not ok:
+            all_ok = False
+            logger.error('docker stop %s on server %s failed: %s', ref, server_id, err)
+        results.append({'server_id': server_id, 'container_id': ref,
+                        'success': bool(ok), 'error': None if ok else (err or 'stop failed').strip()})
+
+    if all_ok:
+        return jsonify({'success': True, 'results': results}), 200
+    failed = [r for r in results if not r['success']]
+    return jsonify({
+        'success': False,
+        'error': '; '.join(f"{r['container_id'][:12]}: {r['error']}" for r in failed),
+        'results': results,
+    }), 502
