@@ -1464,90 +1464,174 @@ async function loadAgentControl() {
                 data.errors.length + ' server(s) unreachable: ' + ids.join(', ')) + '</p>';
         }
 
-        if (rows.length === 0) {
-            // Empty-state message (Req 5.6).
-            content.innerHTML = banner + '<p style="color:orange;">No agents were discovered.</p>';
-            return;
-        }
-
-        let html = banner + '<table style="width:100%; border-collapse:collapse;">';
-        html += '<tr style="border-bottom:1px solid #ddd;">'
-            + '<th style="text-align:left; padding:5px;">Application / Service</th>'
-            + '<th style="text-align:left; padding:5px;">Owner</th>'
-            + '<th style="text-align:left; padding:5px;">Container name</th>'
-            + '<th style="text-align:left; padding:5px;">Image</th>'
-            + '<th style="text-align:left; padding:5px;">Server</th>'
-            + '<th style="text-align:left; padding:5px;">State</th>'
-            + '<th style="text-align:left; padding:5px;">Classification</th>'
-            + '<th style="text-align:left; padding:5px;">Confidence</th>'
-            + '<th style="text-align:left; padding:5px;">Action</th></tr>';
-        // Group rows by application so logical groups are clustered and easy to
-        // read. Rows without an application name fall into a trailing
-        // "(no application)" bucket. Within a group, insertion order is preserved.
-        const groups = [];
-        const groupIndex = {};
-        for (const r of rows) {
-            const key = r.application || '';
-            if (!(key in groupIndex)) {
-                groupIndex[key] = groups.length;
-                groups.push({ application: key, rows: [] });
-            }
-            groups[groupIndex[key]].rows.push(r);
-        }
-        // Stable, readable order: named applications first (A→Z, case-insensitive),
-        // the "(no application)" bucket last.
-        groups.sort(function (a, b) {
-            if (a.application === b.application) return 0;
-            if (a.application === '') return 1;
-            if (b.application === '') return -1;
-            return a.application.toLowerCase().localeCompare(b.application.toLowerCase());
-        });
-
-        const COLSPAN = 9; // number of columns in the table
-        for (const group of groups) {
-            const hasApp = group.application !== '';
-            const groupLabel = hasApp ? escapeHtml(group.application) : '(no application)';
-            // Group header band: names the application once and carries the
-            // application-level STOP control (enabled only for a real application).
-            const groupStopBtn = hasApp
-                ? '<button class="btn btn-danger btn-small" onclick="stopAgentApplication(\'' + escapeHtml(group.application) + '\')">⛔ Stop</button>'
-                : '<button class="btn btn-danger btn-small" disabled title="No application name">⛔ Stop</button>';
-            html += '<tr style="background:#eef3f8; border-top:2px solid #cbd6e2;">'
-                + '<td colspan="' + (COLSPAN - 1) + '" style="padding:6px 5px; font-weight:600;">'
-                + (hasApp ? 'Application / Service: ' : '') + groupLabel
-                + ' <span style="color:#888; font-weight:400;">(' + group.rows.length + ')</span></td>'
-                + '<td style="padding:6px 5px;">' + groupStopBtn + '</td>'
-                + '</tr>';
-            for (const r of group.rows) {
-                const badge = r.classification === 'probable_agent'
-                    ? '<span style="background:#28a745; color:#fff; padding:2px 8px; border-radius:3px; font-size:12px;">probable agent</span>'
-                    : '<span style="background:#6c757d; color:#fff; padding:2px 8px; border-radius:3px; font-size:12px;">unclassified</span>';
-                // Only cells with at least one evidence line carry data-evidence; empty
-                // cells get no carrier and therefore no tooltip (Req 2.6). The JSON is
-                // escaped before it reaches the attribute (Req 2.7).
-                const evidenceAttr = r.evidence.length
-                    ? ' data-evidence="' + escapeHtml(JSON.stringify(r.evidence)) + '"'
-                    : '';
-                html += '<tr style="border-bottom:1px solid #eee;">'
-                    + '<td style="padding:5px 5px 5px 20px; color:#888;">↳</td>'
-                    + '<td style="padding:5px;">' + (escapeHtml(r.owner) || '—') + '</td>'
-                    + '<td style="padding:5px;">' + escapeHtml(r.name) + '</td>'
-                    + '<td style="padding:5px;">' + escapeHtml(r.image) + '</td>'
-                    + '<td style="padding:5px;">' + escapeHtml(String(r.server)) + '</td>'
-                    + '<td style="padding:5px;">' + escapeHtml(r.state) + '</td>'
-                    + '<td class="agent-classification-cell" style="padding:5px; position:relative;"' + evidenceAttr + '>' + badge + '</td>'
-                    + '<td style="padding:5px; color:' + confidenceColor(r.confidence) + '; font-weight:600;">' + escapeHtml(confidenceText(r.confidence)) + '</td>'
-                    + '<td style="padding:5px;"></td>'
-                    + '</tr>';
-            }
-        }
-        html += '</table>';
-        // Full replace so a refresh wipes the prior render (Req 5.3).
-        content.innerHTML = html;
+        // Keep the last fetched rows so the User / Application filters can
+        // re-render the table without a new request. Filter selections survive
+        // a refresh (they live in _agentControlState).
+        _agentControlState.rows = rows;
+        _agentControlState.banner = banner;
+        renderAgentControlView();
     } catch (err) {
         // Thrown/network error; refresh control remains usable for retry (Req 5.5).
         content.innerHTML = '<p style="color:red;">Failed to load agents.</p>';
     }
+}
+
+// Last fetched Control-of-Applications rows plus the active header filters.
+// An empty filter value means "All".
+const _agentControlState = { rows: [], banner: '', user: '', application: '' };
+
+/** Sorted, de-duplicated, non-empty values (case-insensitive order). */
+function _agentControlUniqueSorted(values) {
+    const seen = {};
+    const out = [];
+    for (const v of values) {
+        if (v && !(v in seen)) { seen[v] = true; out.push(v); }
+    }
+    return out.sort(function (a, b) { return a.toLowerCase().localeCompare(b.toLowerCase()); });
+}
+
+/**
+ * Render the filter bar (USER / APPLICATION) and the filtered table into
+ * #agentControlContent from the cached rows.
+ *  - USER selected: only that user's containers (hence applications) are shown.
+ *  - APPLICATION selected: that application is shown for every user.
+ *  - Both selected: the intersection.
+ * The APPLICATION list is narrowed to the selected user's applications.
+ */
+function renderAgentControlView() {
+    const content = document.getElementById('agentControlContent');
+    if (!content) return;
+    const state = _agentControlState;
+    const allRows = state.rows || [];
+
+    const users = _agentControlUniqueSorted(allRows.map(function (r) { return r.owner; }));
+    if (state.user && users.indexOf(state.user) === -1) state.user = '';
+    const appSource = state.user
+        ? allRows.filter(function (r) { return r.owner === state.user; })
+        : allRows;
+    const apps = _agentControlUniqueSorted(appSource.map(function (r) { return r.application; }));
+    if (state.application && apps.indexOf(state.application) === -1) state.application = '';
+
+    function options(values, selected) {
+        let o = '<option value="">All</option>';
+        for (const v of values) {
+            o += '<option value="' + escapeHtml(v) + '"' + (v === selected ? ' selected' : '') + '>'
+                + escapeHtml(v) + '</option>';
+        }
+        return o;
+    }
+
+    const filterBar = '<div style="display:flex; gap:15px; align-items:center; margin:0 0 10px 0;">'
+        + '<label style="font-weight:600;">User: '
+        + '<select id="agentControlUserFilter" onchange="setAgentControlFilter(\'user\', this.value)">'
+        + options(users, state.user) + '</select></label>'
+        + '<label style="font-weight:600;">Application: '
+        + '<select id="agentControlAppFilter" onchange="setAgentControlFilter(\'application\', this.value)">'
+        + options(apps, state.application) + '</select></label>'
+        + '</div>';
+
+    const rows = allRows.filter(function (r) {
+        if (state.user && r.owner !== state.user) return false;
+        if (state.application && r.application !== state.application) return false;
+        return true;
+    });
+
+    if (allRows.length === 0) {
+        // Empty-state message (Req 5.6).
+        content.innerHTML = state.banner + '<p style="color:orange;">No agents were discovered.</p>';
+        return;
+    }
+    if (rows.length === 0) {
+        content.innerHTML = state.banner + filterBar
+            + '<p style="color:orange;">No containers match the selected filters.</p>';
+        return;
+    }
+    // Full replace so a refresh wipes the prior render (Req 5.3).
+    content.innerHTML = state.banner + filterBar + buildAgentControlTable(rows);
+}
+
+/** onchange handler for the USER / APPLICATION filter selects. */
+function setAgentControlFilter(kind, value) {
+    if (kind !== 'user' && kind !== 'application') return;
+    _agentControlState[kind] = value || '';
+    renderAgentControlView();
+}
+
+/** Build the grouped Control-of-Applications table HTML for the given rows. */
+function buildAgentControlTable(rows) {
+    let html = '<table style="width:100%; border-collapse:collapse;">';
+    html += '<tr style="border-bottom:1px solid #ddd;">'
+        + '<th style="text-align:left; padding:5px;">Application / Service</th>'
+        + '<th style="text-align:left; padding:5px;">Owner</th>'
+        + '<th style="text-align:left; padding:5px;">Container name</th>'
+        + '<th style="text-align:left; padding:5px;">Image</th>'
+        + '<th style="text-align:left; padding:5px;">Server</th>'
+        + '<th style="text-align:left; padding:5px;">State</th>'
+        + '<th style="text-align:left; padding:5px;">Classification</th>'
+        + '<th style="text-align:left; padding:5px;">Confidence</th>'
+        + '<th style="text-align:left; padding:5px;">Action</th></tr>';
+    // Group rows by application so logical groups are clustered and easy to
+    // read. Rows without an application name fall into a trailing
+    // "(no application)" bucket. Within a group, insertion order is preserved.
+    const groups = [];
+    const groupIndex = {};
+    for (const r of rows) {
+        const key = r.application || '';
+        if (!(key in groupIndex)) {
+            groupIndex[key] = groups.length;
+            groups.push({ application: key, rows: [] });
+        }
+        groups[groupIndex[key]].rows.push(r);
+    }
+    // Stable, readable order: named applications first (A→Z, case-insensitive),
+    // the "(no application)" bucket last.
+    groups.sort(function (a, b) {
+        if (a.application === b.application) return 0;
+        if (a.application === '') return 1;
+        if (b.application === '') return -1;
+        return a.application.toLowerCase().localeCompare(b.application.toLowerCase());
+    });
+
+    const COLSPAN = 9; // number of columns in the table
+    for (const group of groups) {
+        const hasApp = group.application !== '';
+        const groupLabel = hasApp ? escapeHtml(group.application) : '(no application)';
+        // Group header band: names the application once and carries the
+        // application-level STOP control (enabled only for a real application).
+        const groupStopBtn = hasApp
+            ? '<button class="btn btn-danger btn-small" onclick="stopAgentApplication(\'' + escapeHtml(group.application) + '\')">⛔ Stop</button>'
+            : '<button class="btn btn-danger btn-small" disabled title="No application name">⛔ Stop</button>';
+        html += '<tr style="background:#eef3f8; border-top:2px solid #cbd6e2;">'
+            + '<td colspan="' + (COLSPAN - 1) + '" style="padding:6px 5px; font-weight:600;">'
+            + groupLabel
+            + ' <span style="color:#888; font-weight:400;">(' + group.rows.length + ')</span></td>'
+            + '<td style="padding:6px 5px;">' + groupStopBtn + '</td>'
+            + '</tr>';
+        for (const r of group.rows) {
+            const badge = r.classification === 'probable_agent'
+                ? '<span style="background:#28a745; color:#fff; padding:2px 8px; border-radius:3px; font-size:12px;">probable agent</span>'
+                : '<span style="background:#6c757d; color:#fff; padding:2px 8px; border-radius:3px; font-size:12px;">unclassified</span>';
+            // Only cells with at least one evidence line carry data-evidence; empty
+            // cells get no carrier and therefore no tooltip (Req 2.6). The JSON is
+            // escaped before it reaches the attribute (Req 2.7).
+            const evidenceAttr = r.evidence.length
+                ? ' data-evidence="' + escapeHtml(JSON.stringify(r.evidence)) + '"'
+                : '';
+            html += '<tr style="border-bottom:1px solid #eee;">'
+                + '<td style="padding:5px 5px 5px 20px; color:#888;">↳</td>'
+                + '<td style="padding:5px;">' + (escapeHtml(r.owner) || '—') + '</td>'
+                + '<td style="padding:5px;">' + escapeHtml(r.name) + '</td>'
+                + '<td style="padding:5px;">' + escapeHtml(r.image) + '</td>'
+                + '<td style="padding:5px;">' + escapeHtml(String(r.server)) + '</td>'
+                + '<td style="padding:5px;">' + escapeHtml(r.state) + '</td>'
+                + '<td class="agent-classification-cell" style="padding:5px; position:relative;"' + evidenceAttr + '>' + badge + '</td>'
+                + '<td style="padding:5px; color:' + confidenceColor(r.confidence) + '; font-weight:600;">' + escapeHtml(confidenceText(r.confidence)) + '</td>'
+                + '<td style="padding:5px;"></td>'
+                + '</tr>';
+        }
+    }
+    html += '</table>';
+    return html;
 }
 
 /**

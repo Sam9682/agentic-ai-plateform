@@ -42,7 +42,7 @@ def select_from_list(items, title="Select an option"):
 
 @click.group()
 def cli():
-    """OPCP-explorer CLI Tool"""
+    """Agentic-ai-plateform CLI Tool"""
     pass
 
 @cli.command()
@@ -445,19 +445,19 @@ def select_table(table_name, limit):
     except Exception as e:
         click.echo(f'Error: {str(e)}')
 
-@cli.command()
-def update_nginx_locations():
-    """Sync nginx locations from database"""
+@cli.command(name='sync-reverse-proxy')
+def sync_reverse_proxy():
+    """Sync Traefik routes from database (same as scripts/sync_reverse_proxy.py)"""
     try:
         from src.database_postgres import db_manager
-        from src.nginx_manager import sync_all_locations
+        from src.frontend_manager import sync_all_locations
 
-        click.echo('Synchronizing nginx locations from database...')
+        click.echo('Synchronizing Traefik routes from database...')
 
         if sync_all_locations(db_manager):
-            click.echo('✓ Nginx locations synced successfully')
+            click.echo('✓ Traefik routes synced successfully')
         else:
-            click.echo('✗ Failed to sync nginx locations')
+            click.echo('✗ Failed to sync Traefik routes')
             sys.exit(1)
     except Exception as e:
         click.echo(f'✗ Error: {str(e)}')
@@ -1025,7 +1025,7 @@ def _mode_argument(f):
 @click.option('--user-email', help='Admin user email')
 @click.option('--description', help='Admin user description')
 def start(mode, user_id, user_name, user_email, description):
-    """Deploy and start all services (Flask app, Nginx, Gitea)."""
+    """Deploy and start all services (Flask app, reverse proxy, Gitea)."""
     # The script takes these positionally, so fill earlier gaps with its defaults.
     values = [user_id, user_name, user_email, description]
     last = max((i for i, v in enumerate(values) if v), default=-1)
@@ -1041,7 +1041,7 @@ def start(mode, user_id, user_name, user_email, description):
 
 @cli.command()
 @_mode_argument
-@click.option('--app-only', is_flag=True, help='Stop only the main app web server; nginx and user apps stay up')
+@click.option('--app-only', is_flag=True, help='Stop only the main app web server; reverse proxy and user apps stay up')
 @click.option('--stop-all', is_flag=True, help='Stop everything without asking the scope')
 @click.option('--keep-gitea-running', is_flag=True, help="Answer 'no' to the Gitea stop question")
 def stop(mode, app_only, stop_all, keep_gitea_running):
@@ -1063,7 +1063,7 @@ def restart(mode):
 
 @cli.command()
 def ps():
-    """Show status of Flask, Nginx, Gitea and Docker services."""
+    """Show status of Flask, reverse proxy, Gitea and Docker services."""
     _run_deploy('ps')
 
 

@@ -413,7 +413,7 @@ python3 ./scripts/controller_cli.py query-table applications --limit 10
 python3 ./scripts/controller_cli.py mount-s3fs softfluid /mnt/s3
 
 # Proxy routes and platform/replication operations
-python3 ./scripts/controller_cli.py update-nginx-locations   # syncs Traefik routes from the database
+python3 ./scripts/controller_cli.py sync-reverse-proxy       # syncs Traefik routes from the database
 python3 ./scripts/controller_cli.py platform-status
 python3 ./scripts/controller_cli.py replication-sync-status
 
