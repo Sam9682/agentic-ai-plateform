@@ -180,10 +180,31 @@ APP_VERSION = get_version()
 LINUX_USER_INSTALLATION = get_linux_user()
 
 # CORS configuration
-CORS_ORIGINS = [
-    f'https://{DOMAIN}', 
-    f'https://*.{DOMAIN}',
-]
+def _parse_domains(domain_str):
+    """Parse comma-separated domain string into list of individual domains."""
+    if not domain_str:
+        return []
+    domains = []
+    for entry in domain_str.split(","):
+        entry = entry.strip()
+        if entry:
+            domains.append(entry)
+    return domains
+
+# Parse DOMAIN (may be comma-separated) and build CORS origins for each
+_parsed_domains = _parse_domains(DOMAIN)
+CORS_ORIGINS = []
+for domain in _parsed_domains:
+    CORS_ORIGINS.extend([
+        f'https://{domain}',
+        f'https://*.{domain}',
+    ])
+# Fallback if no domains parsed
+if not CORS_ORIGINS:
+    CORS_ORIGINS = [
+        f'https://{DOMAIN}',
+        f'https://*.{DOMAIN}',
+    ]
 
 # Timeouts
 TIMEOUT_GITEA_HTTP_POST=30

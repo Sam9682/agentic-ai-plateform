@@ -412,16 +412,26 @@ def build_control_plane_config(domain: str, host: str = None, port: int = None) 
     ``Host`` rule is intentionally shorter than the per-app
     ``Host && PathPrefix`` rules so Traefik's length-based priority keeps app
     routes ahead of the control-plane catch-all.
+    
+    Supports comma-separated domains (e.g., "partipolia.fr, agentic-ai-plateform.com")
+    by converting them to Traefik's OR syntax: Host(`domain1`) || Host(`domain2`)
     """
     backend_host = host or CONTROL_PLANE_HOST
     backend_port = port or CONTROL_PLANE_PORT
     name = _CONTROL_PLANE_NAME
+    
+    # Parse comma-separated domains and build Traefik OR rule
+    domains = [d.strip() for d in domain.split(",") if d.strip()]
+    if len(domains) == 1:
+        host_rule = f"Host(`{domains[0]}`)"
+    else:
+        host_rule = " || ".join(f"Host(`{d}`)" for d in domains)
 
     return {
         "http": {
             "routers": {
                 name: {
-                    "rule": f"Host(`{domain}`)",
+                    "rule": host_rule,
                     "entryPoints": ["websecure"],
                     "service": name,
                     "tls": {},
@@ -705,14 +715,35 @@ def _secondary_domains() -> list:
     return domains
 
 
+def _parse_primary_domains(raw: Optional[str]) -> list:
+    """Parse the primary DOMAIN config into a list of individual domains.
+    
+    DOMAIN can be a comma-separated list (e.g., "partipolia.fr, agentic-ai-plateform.com").
+    Returns an ordered list of domain names with blanks skipped.
+    An unset or empty DOMAIN yields an empty list.
+    """
+    if not raw:
+        return []
+    
+    domains = []
+    for entry in raw.split(","):
+        entry = entry.strip()
+        if entry:
+            domains.append(entry)
+    return domains
+
+
+
 def _configured_domains() -> list:
     """Return every domain that needs a TLS certificate entry.
 
-    The primary ``DOMAIN`` first, then each ``SECONDARY_DOMAINS`` domain, with
-    duplicates removed while preserving order.
+    The primary ``DOMAIN`` (parsed as comma-separated values) first, then each
+    ``SECONDARY_DOMAINS`` domain, with duplicates removed while preserving order.
     """
     ordered = []
-    for domain in [DOMAIN, *_secondary_domains()]:
+    # Parse primary DOMAIN as comma-separated list
+    primary_domains = _parse_primary_domains(DOMAIN)
+    for domain in [*primary_domains, *_secondary_domains()]:
         if domain and domain not in ordered:
             ordered.append(domain)
     return ordered
