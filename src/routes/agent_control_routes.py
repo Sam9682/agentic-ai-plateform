@@ -155,10 +155,31 @@ def stop_containers():
     Returns 200 when every container stopped, 400 on a malformed body, 502 when
     at least one stop failed (with per-container results).
     """
+    return _actuate_containers('stop')
+
+
+@agent_control_bp.route('/agent-control/start', methods=['POST'])
+@role_required("admin")
+def start_containers():
+    """Start the given containers on their managed servers (``docker start``).
+
+    Same body, validation and responses as :func:`stop_containers`; used by
+    the START button of an application in the ``created`` state. Containers
+    are started one after another, in the order given, then any that failed
+    is retried once: a container that depends on another one of the same
+    application (e.g. an nginx in front of the app) can fail while its peer
+    is still down.
+    """
+    return _actuate_containers('start')
+
+
+def _actuate_containers(action):
+    """Shared body of the STOP / START endpoints (``docker <action>``)."""
+    verb = 'stop' if action == 'stop' else 'start'
     data = request.get_json(silent=True) or {}
     items = data.get('containers')
     if not isinstance(items, list) or not items:
-        return jsonify({'success': False, 'error': 'No containers to stop'}), 400
+        return jsonify({'success': False, 'error': f'No containers to {verb}'}), 400
 
     targets = []
     for item in items:
@@ -185,31 +206,37 @@ def stop_containers():
             )
             server_ips[server_id] = row[0] if row else None
 
-    def _stop_one(target):
+    def _act_one(target):
         server_id, ref = target
         server_ip = server_ips.get(server_id)
         if not server_ip:
             return {'server_id': server_id, 'container_id': ref,
                     'success': False, 'error': 'Unknown server'}
         try:
-            ok, _out, err = svc.actuate(server_ip, ref, 'stop')
+            ok, _out, err = svc.actuate(server_ip, ref, action)
         except Exception as exc:  # noqa: BLE001 - report per container
             ok, err = False, str(exc)
         if not ok:
-            logger.error('docker stop %s on server %s failed: %s', ref, server_id, err)
+            logger.error('docker %s %s on server %s failed: %s', action, ref, server_id, err)
         return {'server_id': server_id, 'container_id': ref,
-                'success': bool(ok), 'error': None if ok else (err or 'stop failed').strip()}
+                'success': bool(ok), 'error': None if ok else (err or f'{verb} failed').strip()}
 
-    # Stop the containers concurrently: each ``docker stop`` can wait up to the
-    # container's grace period (10s by default) plus the SSH round trip, so a
-    # sequential loop over an application's containers kept the browser
-    # waiting with no visible result. Result order still follows the request.
-    if len(targets) == 1:
-        results = [_stop_one(targets[0])]
-    else:
+    if action == 'stop' and len(targets) > 1:
+        # Stop concurrently: each ``docker stop`` can wait up to the
+        # container's grace period (10s by default) plus the SSH round trip,
+        # so a sequential loop kept the browser waiting with no visible
+        # result. Result order still follows the request.
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
-            results = list(pool.map(_stop_one, targets))
+            results = list(pool.map(_act_one, targets))
+    else:
+        # Start sequentially (dependencies between containers), then retry
+        # each failure once now that its peers had a chance to come up.
+        results = [_act_one(t) for t in targets]
+        if action == 'start':
+            for idx, res in enumerate(results):
+                if not res['success'] and res['error'] != 'Unknown server':
+                    results[idx] = _act_one(targets[idx])
     all_ok = all(r['success'] for r in results)
 
     if all_ok:

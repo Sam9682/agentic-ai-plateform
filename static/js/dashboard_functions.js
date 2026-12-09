@@ -1488,7 +1488,8 @@ async function loadAgentControl() {
 
 // Last fetched Control-of-Applications rows plus the active header filters.
 // An empty filter value means "All".
-const _agentControlState = { rows: [], banner: '', user: '', application: '' };
+// `states`: container states to show (multi-select); empty means all.
+const _agentControlState = { rows: [], banner: '', user: '', application: '', states: [] };
 
 // Applications the user "cleaned" (hid) from the Control of Applications list.
 // CLEAN is display-only: nothing is stopped or removed server-side. Kept in
@@ -1509,13 +1510,18 @@ function _agentControlSaveCleaned(list) {
 /**
  * Overall status of an application from its container rows:
  * 'running' when at least one container runs, 'exited' when every container
- * is exited/dead, otherwise 'other' (created, paused, restarting, mixed...).
+ * is exited/dead, 'created' when none runs and at least one is created (never
+ * started), otherwise 'other' (paused, restarting, ...).
  */
 function agentControlAppStatus(rows) {
     const states = (rows || []).map(function (r) { return String(r.state || '').toLowerCase(); });
     if (states.length === 0) return 'other';
     if (states.some(function (st) { return st === 'running'; })) return 'running';
     if (states.every(function (st) { return st === 'exited' || st === 'dead'; })) return 'exited';
+    // Nothing runs yet and at least one container was created but never
+    // started: the application can be started (START button).
+    if (states.some(function (st) { return st === 'created'; })
+        && states.every(function (st) { return st === 'created' || st === 'exited' || st === 'dead'; })) return 'created';
     return 'other';
 }
 
@@ -1597,6 +1603,29 @@ function renderAgentControlView() {
     const apps = _agentControlUniqueSorted(appSource.map(function (r) { return agentControlBaseAppName(r.application); }));
     if (state.application && apps.indexOf(state.application) === -1) state.application = '';
 
+    // STATE filter (multi-select): offer every state present, plus any still
+    // selected so a selection never silently disappears.
+    const selectedStates = Array.isArray(state.states) ? state.states : [];
+    const stateValues = _agentControlUniqueSorted(
+        allRows.map(function (r) { return String(r.state || '').toLowerCase(); }).concat(selectedStates));
+    const stateChip = function (v) {
+        const on = selectedStates.indexOf(v) !== -1;
+        const color = v === 'running' ? '#28a745' : (v === 'exited' || v === 'dead') ? '#dc3545'
+            : v === 'created' ? '#0d6efd' : '#6c757d';
+        return '<label style="display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:12px; cursor:pointer;'
+            + ' border:1px solid ' + color + '; background:' + (on ? color : '#fff') + '; color:' + (on ? '#fff' : color) + '; font-weight:600;">'
+            + '<input type="checkbox" style="margin:0;"' + (on ? ' checked' : '')
+            + ' onchange="toggleAgentControlState(\'' + escapeHtml(v).replace(/'/g, "\\'") + '\', this.checked)">'
+            + escapeHtml(v) + '</label>';
+    };
+    const stateFilter = '<span style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">'
+        + '<span style="font-weight:600;">State:</span>'
+        + stateValues.map(stateChip).join('')
+        + (selectedStates.length
+            ? '<a href="javascript:void(0)" onclick="clearAgentControlStates()" style="font-size:12px;">all</a>'
+            : '<span style="font-size:12px; color:#888;">(all)</span>')
+        + '</span>';
+
     function options(values, selected) {
         let o = '<option value="">All</option>';
         for (const v of values) {
@@ -1606,13 +1635,14 @@ function renderAgentControlView() {
         return o;
     }
 
-    const filterBar = '<div style="display:flex; gap:15px; align-items:center; margin:0 0 10px 0;">'
+    const filterBar = '<div style="display:flex; gap:15px; align-items:center; flex-wrap:wrap; margin:0 0 10px 0;">'
         + '<label style="font-weight:600;">User: '
         + '<select id="agentControlUserFilter" onchange="setAgentControlFilter(\'user\', this.value)">'
         + options(users, state.user) + '</select></label>'
         + '<label style="font-weight:600;">Application: '
         + '<select id="agentControlAppFilter" onchange="setAgentControlFilter(\'application\', this.value)">'
         + options(apps, state.application) + '</select></label>'
+        + stateFilter
         + (hiddenApps.length
             ? '<button class="btn btn-secondary btn-small" onclick="showCleanedAgentApplications()" title="'
               + escapeHtml(hiddenApps.join(', ')) + '">👁 Show cleaned (' + hiddenApps.length + ')</button>'
@@ -1622,6 +1652,7 @@ function renderAgentControlView() {
     const rows = allRows.filter(function (r) {
         if (state.user && r.owner !== state.user) return false;
         if (state.application && agentControlBaseAppName(r.application) !== state.application) return false;
+        if (selectedStates.length && selectedStates.indexOf(String(r.state || '').toLowerCase()) === -1) return false;
         return true;
     });
 
@@ -1637,7 +1668,9 @@ function renderAgentControlView() {
         return;
     }
     // Full replace so a refresh wipes the prior render (Req 5.3).
-    content.innerHTML = state.banner + filterBar + buildAgentControlTable(rows);
+    // Pass every visible row so an application's color / STOP-CLEAN button
+    // reflects all its containers, not only those matching the STATE filter.
+    content.innerHTML = state.banner + filterBar + buildAgentControlTable(rows, allRows);
 }
 
 /** onchange handler for the USER / APPLICATION filter selects. */
@@ -1647,15 +1680,35 @@ function setAgentControlFilter(kind, value) {
     renderAgentControlView();
 }
 
+/** onchange handler of a STATE filter checkbox (multi-select). */
+function toggleAgentControlState(value, checked) {
+    const v = String(value || '').toLowerCase();
+    if (!v) return;
+    const states = (_agentControlState.states || []).filter(function (x) { return x !== v; });
+    if (checked) states.push(v);
+    _agentControlState.states = states;
+    renderAgentControlView();
+}
+
+/** Clear the STATE filter (show every state). */
+function clearAgentControlStates() {
+    _agentControlState.states = [];
+    renderAgentControlView();
+}
+
 // Band / row colors per application status (running = green, exited = red).
 const AGENT_CONTROL_STATUS_STYLE = {
     running: { band: '#c8ecd2', border: '#28a745', row: '#eaf8ee' },
     exited:  { band: '#f6cdd1', border: '#dc3545', row: '#fdecee' },
+    created: { band: '#cfe2ff', border: '#0d6efd', row: '#eef4ff' },
     other:   { band: '#eef3f8', border: '#cbd6e2', row: '' },
 };
 
 /** Build the grouped Control-of-Applications table HTML for the given rows. */
-function buildAgentControlTable(rows) {
+function buildAgentControlTable(rows, statusRows) {
+    // Rows used to derive each application's overall status (defaults to the
+    // displayed rows).
+    const statusSource = Array.isArray(statusRows) ? statusRows : rows;
     let html = '<table style="width:100%; border-collapse:collapse;">';
     html += '<tr style="border-bottom:1px solid #ddd;">'
         + '<th style="text-align:left; padding:5px;">Application / Service</th>'
@@ -1696,7 +1749,9 @@ function buildAgentControlTable(rows) {
         // Group header band: names the application once and carries the
         // application-level STOP control (enabled only for a real application).
         // Status colors the band: green = running, red = exited.
-        const appStatus = agentControlAppStatus(group.rows);
+        const appStatus = agentControlAppStatus(statusSource.filter(function (r) {
+            return (r.application || '') === group.application;
+        }));
         const style = AGENT_CONTROL_STATUS_STYLE[appStatus];
         const appArg = escapeHtml(group.application).replace(/'/g, "\\'");
         let groupStopBtn;
@@ -1706,6 +1761,8 @@ function buildAgentControlTable(rows) {
             // Nothing left to stop: CLEAN only hides the application from this list.
             groupStopBtn = '<button class="btn btn-secondary btn-small agent-clean-btn" onclick="cleanAgentApplication(\'' + appArg + '\')"'
                 + ' title="Hide this exited application from the list (nothing is deleted)">🧹 CLEAN</button>';
+        } else if (appStatus === 'created') {
+            groupStopBtn = '<button class="btn btn-success btn-small agent-start-btn" onclick="startAgentApplication(\'' + appArg + '\', this)">▶ Start</button>';
         } else {
             groupStopBtn = '<button class="btn btn-danger btn-small agent-stop-btn" onclick="stopAgentApplication(\'' + appArg + '\', this)">⛔ Stop</button>';
         }
@@ -1727,7 +1784,8 @@ function buildAgentControlTable(rows) {
                 : '';
             const rowState = String(r.state || '').toLowerCase();
             const rowBg = rowState === 'running' ? AGENT_CONTROL_STATUS_STYLE.running.row
-                : (rowState === 'exited' || rowState === 'dead') ? AGENT_CONTROL_STATUS_STYLE.exited.row : '';
+                : (rowState === 'exited' || rowState === 'dead') ? AGENT_CONTROL_STATUS_STYLE.exited.row
+                : rowState === 'created' ? AGENT_CONTROL_STATUS_STYLE.created.row : '';
             html += '<tr style="border-bottom:1px solid #eee;' + (rowBg ? ' background:' + rowBg + ';' : '') + '">'
                 + '<td style="padding:5px 5px 5px 20px; color:#888;">↳</td>'
                 + '<td style="padding:5px;">' + (escapeHtml(r.owner) || '—') + '</td>'
@@ -1763,6 +1821,22 @@ function buildAgentControlTable(rows) {
  * @param {string} applicationName - the row's application (compose project) name.
  */
 async function stopAgentApplication(applicationName, button) {
+    return actuateAgentApplication(applicationName, 'stop', button);
+}
+
+/**
+ * Start a whole Compose application whose containers were created but not
+ * started (START button, application status 'created'). Same model as STOP:
+ * POSTs the application's not-running containers to `/api/agent-control/start`.
+ */
+async function startAgentApplication(applicationName, button) {
+    return actuateAgentApplication(applicationName, 'start', button);
+}
+
+/** Shared STOP / START implementation (`action` is 'stop' or 'start'). */
+async function actuateAgentApplication(applicationName, action, button) {
+    const isStart = action === 'start';
+    const label = isStart ? 'Start' : 'Stop';
     if (!applicationName) return;                       // guard (Req 3.4)
     if (button && button.disabled) return;              // already stopping
     const content = document.getElementById('agentControlContent');
@@ -1783,7 +1857,7 @@ async function stopAgentApplication(applicationName, button) {
         status.innerHTML = html;
     }
     function showError(msg) {
-        const text = '⛔ Stop failed' + (msg ? ': ' + escapeHtml(msg) : '.');
+        const text = '⛔ ' + label + ' failed' + (msg ? ': ' + escapeHtml(msg) : '.');
         if (button) { button.disabled = false; button.innerHTML = originalLabel; }
         setStatus('<span style="color:#dc3545;">' + text + '</span>');
         if (content) {                                  // Req 3.6 (no refresh)
@@ -1795,7 +1869,11 @@ async function stopAgentApplication(applicationName, button) {
         }
     }
     const targets = (_agentControlState.rows || [])
-        .filter(function (r) { return r.application === applicationName && r.containerId && r.serverId != null; })
+        .filter(function (r) {
+            if (r.application !== applicationName || !r.containerId || r.serverId == null) return false;
+            // START only targets containers that are not already running.
+            return !isStart || String(r.state || '').toLowerCase() !== 'running';
+        })
         .map(function (r) { return { server_id: r.serverId, container_id: r.containerId }; });
     if (targets.length === 0) {
         showError('no container found for ' + applicationName);
@@ -1803,11 +1881,11 @@ async function stopAgentApplication(applicationName, button) {
     }
     if (button) {
         button.disabled = true;
-        button.innerHTML = '⏳ Stopping…';
+        button.innerHTML = isStart ? '⏳ Starting…' : '⏳ Stopping…';
     }
-    setStatus('<span style="color:#666;">Stopping ' + targets.length + ' container(s)…</span>');
+    setStatus('<span style="color:#666;">' + (isStart ? 'Starting ' : 'Stopping ') + targets.length + ' container(s)…</span>');
     try {
-        const response = await fetch('/api/agent-control/stop', {
+        const response = await fetch('/api/agent-control/' + (isStart ? 'start' : 'stop'), {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
@@ -1818,8 +1896,8 @@ async function stopAgentApplication(applicationName, button) {
             showError((data && data.error) || ('HTTP ' + response.status));
             return;
         }
-        if (button) button.innerHTML = '✅ Stopped';
-        setStatus('<span style="color:#28a745;">Stopped, refreshing…</span>');
+        if (button) button.innerHTML = isStart ? '✅ Started' : '✅ Stopped';
+        setStatus('<span style="color:#28a745;">' + (isStart ? 'Started' : 'Stopped') + ', refreshing…</span>');
         await loadAgentControl();                       // refresh (Req 3.5)
     } catch (err) {
         showError((err && err.message) || 'network error');
@@ -2634,8 +2712,12 @@ if (typeof module !== 'undefined' && module.exports) {
         loadAgentControl,
         // Per-row STOP handler reusing POST /api/deployments (Req 3.1, 3.2, 3.5, 3.6)
         stopAgentApplication,
+        startAgentApplication,
+        actuateAgentApplication,
         agentControlAppStatus,
         cleanAgentApplication,
+        toggleAgentControlState,
+        clearAgentControlStates,
         showCleanedAgentApplications,
         // Confidence color/text helpers (Req 4.1, 4.2, 4.3, 4.4)
         confidenceColor,
