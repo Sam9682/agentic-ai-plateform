@@ -1490,6 +1490,50 @@ async function loadAgentControl() {
 // An empty filter value means "All".
 const _agentControlState = { rows: [], banner: '', user: '', application: '' };
 
+// Applications the user "cleaned" (hid) from the Control of Applications list.
+// CLEAN is display-only: nothing is stopped or removed server-side. Kept in
+// localStorage so the choice survives a refresh / page reload.
+const AGENT_CONTROL_CLEANED_KEY = 'agentControlCleanedApps';
+
+function _agentControlLoadCleaned() {
+    try {
+        const v = JSON.parse(window.localStorage.getItem(AGENT_CONTROL_CLEANED_KEY) || '[]');
+        return Array.isArray(v) ? v.filter(function (x) { return typeof x === 'string'; }) : [];
+    } catch (e) { return []; }
+}
+
+function _agentControlSaveCleaned(list) {
+    try { window.localStorage.setItem(AGENT_CONTROL_CLEANED_KEY, JSON.stringify(list)); } catch (e) { /* storage unavailable: keep in memory only */ }
+}
+
+/**
+ * Overall status of an application from its container rows:
+ * 'running' when at least one container runs, 'exited' when every container
+ * is exited/dead, otherwise 'other' (created, paused, restarting, mixed...).
+ */
+function agentControlAppStatus(rows) {
+    const states = (rows || []).map(function (r) { return String(r.state || '').toLowerCase(); });
+    if (states.length === 0) return 'other';
+    if (states.some(function (st) { return st === 'running'; })) return 'running';
+    if (states.every(function (st) { return st === 'exited' || st === 'dead'; })) return 'exited';
+    return 'other';
+}
+
+/** CLEAN button handler: hide an exited application from the list. */
+function cleanAgentApplication(applicationName) {
+    if (!applicationName) return;
+    const cleaned = _agentControlLoadCleaned();
+    if (cleaned.indexOf(applicationName) === -1) cleaned.push(applicationName);
+    _agentControlSaveCleaned(cleaned);
+    renderAgentControlView();
+}
+
+/** Bring every cleaned application back into the list. */
+function showCleanedAgentApplications() {
+    _agentControlSaveCleaned([]);
+    renderAgentControlView();
+}
+
 /**
  * Base application name from a compose project name: the platform deploys
  * each instance as `<app>-<user_id>-<port>` (e.g. `ai-staticwebsite-0-6012`,
@@ -1525,7 +1569,25 @@ function renderAgentControlView() {
     const content = document.getElementById('agentControlContent');
     if (!content) return;
     const state = _agentControlState;
-    const allRows = state.rows || [];
+    const fetchedRows = state.rows || [];
+
+    // Hide cleaned applications. One that is no longer "exited" (it was
+    // started again) leaves the cleaned list and shows up again.
+    let cleaned = _agentControlLoadCleaned();
+    if (cleaned.length) {
+        const stillExited = cleaned.filter(function (app) {
+            const appRows = fetchedRows.filter(function (r) { return r.application === app; });
+            return appRows.length === 0 || agentControlAppStatus(appRows) === 'exited';
+        });
+        if (stillExited.length !== cleaned.length) {
+            cleaned = stillExited;
+            _agentControlSaveCleaned(cleaned);
+        }
+    }
+    const hiddenApps = cleaned.filter(function (app) {
+        return fetchedRows.some(function (r) { return r.application === app; });
+    });
+    const allRows = fetchedRows.filter(function (r) { return hiddenApps.indexOf(r.application) === -1; });
 
     const users = _agentControlUniqueSorted(allRows.map(function (r) { return r.owner; }));
     if (state.user && users.indexOf(state.user) === -1) state.user = '';
@@ -1551,6 +1613,10 @@ function renderAgentControlView() {
         + '<label style="font-weight:600;">Application: '
         + '<select id="agentControlAppFilter" onchange="setAgentControlFilter(\'application\', this.value)">'
         + options(apps, state.application) + '</select></label>'
+        + (hiddenApps.length
+            ? '<button class="btn btn-secondary btn-small" onclick="showCleanedAgentApplications()" title="'
+              + escapeHtml(hiddenApps.join(', ')) + '">👁 Show cleaned (' + hiddenApps.length + ')</button>'
+            : '')
         + '</div>';
 
     const rows = allRows.filter(function (r) {
@@ -1561,7 +1627,8 @@ function renderAgentControlView() {
 
     if (allRows.length === 0) {
         // Empty-state message (Req 5.6).
-        content.innerHTML = state.banner + '<p style="color:orange;">No agents were discovered.</p>';
+        content.innerHTML = state.banner + (hiddenApps.length ? filterBar : '')
+            + '<p style="color:orange;">No agents were discovered.</p>';
         return;
     }
     if (rows.length === 0) {
@@ -1579,6 +1646,13 @@ function setAgentControlFilter(kind, value) {
     _agentControlState[kind] = value || '';
     renderAgentControlView();
 }
+
+// Band / row colors per application status (running = green, exited = red).
+const AGENT_CONTROL_STATUS_STYLE = {
+    running: { band: '#c8ecd2', border: '#28a745', row: '#eaf8ee' },
+    exited:  { band: '#f6cdd1', border: '#dc3545', row: '#fdecee' },
+    other:   { band: '#eef3f8', border: '#cbd6e2', row: '' },
+};
 
 /** Build the grouped Control-of-Applications table HTML for the given rows. */
 function buildAgentControlTable(rows) {
@@ -1621,10 +1695,21 @@ function buildAgentControlTable(rows) {
         const groupLabel = hasApp ? escapeHtml(group.application) : '(no application)';
         // Group header band: names the application once and carries the
         // application-level STOP control (enabled only for a real application).
-        const groupStopBtn = hasApp
-            ? '<button class="btn btn-danger btn-small agent-stop-btn" onclick="stopAgentApplication(\'' + escapeHtml(group.application) + '\', this)">⛔ Stop</button>'
-            : '<button class="btn btn-danger btn-small" disabled title="No application name">⛔ Stop</button>';
-        html += '<tr style="background:#eef3f8; border-top:2px solid #cbd6e2;">'
+        // Status colors the band: green = running, red = exited.
+        const appStatus = agentControlAppStatus(group.rows);
+        const style = AGENT_CONTROL_STATUS_STYLE[appStatus];
+        const appArg = escapeHtml(group.application).replace(/'/g, "\\'");
+        let groupStopBtn;
+        if (!hasApp) {
+            groupStopBtn = '<button class="btn btn-danger btn-small" disabled title="No application name">⛔ Stop</button>';
+        } else if (appStatus === 'exited') {
+            // Nothing left to stop: CLEAN only hides the application from this list.
+            groupStopBtn = '<button class="btn btn-secondary btn-small agent-clean-btn" onclick="cleanAgentApplication(\'' + appArg + '\')"'
+                + ' title="Hide this exited application from the list (nothing is deleted)">🧹 CLEAN</button>';
+        } else {
+            groupStopBtn = '<button class="btn btn-danger btn-small agent-stop-btn" onclick="stopAgentApplication(\'' + appArg + '\', this)">⛔ Stop</button>';
+        }
+        html += '<tr class="agent-app-' + appStatus + '" style="background:' + style.band + '; border-top:2px solid ' + style.border + ';">'
             + '<td colspan="' + (COLSPAN - 1) + '" style="padding:6px 5px; font-weight:600;">'
             + groupLabel
             + ' <span style="color:#888; font-weight:400;">(' + group.rows.length + ')</span></td>'
@@ -1640,7 +1725,10 @@ function buildAgentControlTable(rows) {
             const evidenceAttr = r.evidence.length
                 ? ' data-evidence="' + escapeHtml(JSON.stringify(r.evidence)) + '"'
                 : '';
-            html += '<tr style="border-bottom:1px solid #eee;">'
+            const rowState = String(r.state || '').toLowerCase();
+            const rowBg = rowState === 'running' ? AGENT_CONTROL_STATUS_STYLE.running.row
+                : (rowState === 'exited' || rowState === 'dead') ? AGENT_CONTROL_STATUS_STYLE.exited.row : '';
+            html += '<tr style="border-bottom:1px solid #eee;' + (rowBg ? ' background:' + rowBg + ';' : '') + '">'
                 + '<td style="padding:5px 5px 5px 20px; color:#888;">↳</td>'
                 + '<td style="padding:5px;">' + (escapeHtml(r.owner) || '—') + '</td>'
                 + '<td style="padding:5px;">' + escapeHtml(r.name) + '</td>'
@@ -2546,6 +2634,9 @@ if (typeof module !== 'undefined' && module.exports) {
         loadAgentControl,
         // Per-row STOP handler reusing POST /api/deployments (Req 3.1, 3.2, 3.5, 3.6)
         stopAgentApplication,
+        agentControlAppStatus,
+        cleanAgentApplication,
+        showCleanedAgentApplications,
         // Confidence color/text helpers (Req 4.1, 4.2, 4.3, 4.4)
         confidenceColor,
         confidenceText,
