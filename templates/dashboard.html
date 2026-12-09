@@ -1133,33 +1133,32 @@
                             <option value="LOGS">{{ get_text('display_logs_option') }}</option>
                             <option value="PS">{{ get_text('display_ps_option') }}</option>
                         </select>
+                        <span id="unifiedRunStatus" class="agent-run-status" aria-live="polite" hidden>
+                            <span class="agent-run-dot" aria-hidden="true"></span>
+                            <span id="unifiedRunStatusText">{{ get_text('agent_working') }}</span>
+                            <span id="unifiedRunTimer" class="agent-run-timer">0s</span>
+                        </span>
+                        <button id="unifiedSendBtn" class="send-btn icon-send-btn" onclick="sendUnifiedMessage()" disabled
+                                title="{{ get_text('send') }} (Ctrl+Enter)" aria-label="{{ get_text('send') }}"
+                                data-label-send="{{ get_text('send') }} (Ctrl+Enter)" data-label-stop="{{ get_text('stop') }}">
+                            <svg class="icon-play" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.52.85l12-7.5a1 1 0 0 0 0-1.7l-12-7.5A1 1 0 0 0 7 4.5z" fill="currentColor"/></svg>
+                            <svg class="icon-stop" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg>
+                        </button>
                         <button id="togglePanel" class="toggle-btn" onclick="toggleAgentsPanel()" title="Toggle panel">−</button>
                     </div>
-                        <!-- Persistent message container -->
-                        <div class="message operations-assistant" id="persistentMessageContainer" style="width: 100%; height: 100%;">
-                            <div class="message-content" id="persistentMessageContent" style="white-space: pre-wrap; font-family: 'Courier New', monospace; padding: 0; margin: 0; border: none; border-radius: 0; width: 100%; height: 100%; overflow-y: auto; color: #00ff00; background-color: #000000; box-sizing: border-box;"></div>
-                        </div>
-                    <div class="input-area" style="background-color: rgb(177, 177, 177);">
+                    <!-- Request editor (right under the selectors) -->
+                    <div class="input-area unified-input-area">
                         <textarea id="unifiedInput" placeholder="{{ get_text('describe_changes_placeholder') }}" rows="2" oninput="updateSendButtonState()" title="{{ get_text('unified_input_tooltip') }}"></textarea>
-                        <div class="input-controls">
-                            <label style="display: none;">
-                                <input type="checkbox" id="unifiedAutoApprove" checked> {{ get_text('auto_approve') }}
-                            </label>
-                            <label style="display: none;">
-                                <input type="checkbox" id="unifiedFilterLogs" checked> Filter logs
-                            </label>
-                            <span id="unifiedRunStatus" class="agent-run-status" aria-live="polite" hidden>
-                                <span class="agent-run-dot" aria-hidden="true"></span>
-                                <span id="unifiedRunStatusText">{{ get_text('agent_working') }}</span>
-                                <span id="unifiedRunTimer" class="agent-run-timer">0s</span>
-                            </span>
-                            <button id="unifiedSendBtn" class="send-btn icon-send-btn" onclick="sendUnifiedMessage()" disabled
-                                    title="{{ get_text('send') }} (Ctrl+Enter)" aria-label="{{ get_text('send') }}"
-                                    data-label-send="{{ get_text('send') }} (Ctrl+Enter)" data-label-stop="{{ get_text('stop') }}">
-                                <svg class="icon-play" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.52.85l12-7.5a1 1 0 0 0 0-1.7l-12-7.5A1 1 0 0 0 7 4.5z" fill="currentColor"/></svg>
-                                <svg class="icon-stop" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg>
-                            </button>
-                        </div>
+                        <label style="display: none;">
+                            <input type="checkbox" id="unifiedAutoApprove" checked> {{ get_text('auto_approve') }}
+                        </label>
+                        <label style="display: none;">
+                            <input type="checkbox" id="unifiedFilterLogs" checked> Filter logs
+                        </label>
+                    </div>
+                    <!-- Agent output log (fills the remaining height) -->
+                    <div class="message operations-assistant unified-log" id="persistentMessageContainer">
+                        <div class="message-content" id="persistentMessageContent" style="white-space: pre-wrap; font-family: 'Courier New', monospace; padding: 0; margin: 0; border: none; border-radius: 0; width: 100%; height: 100%; overflow-y: auto; color: #00ff00; background-color: #000000; box-sizing: border-box;"></div>
                     </div>
                 </div>
             </div>
