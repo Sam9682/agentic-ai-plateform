@@ -1232,6 +1232,25 @@ body {
     overflow: hidden;
 }
 
+/* Agent output log: terminal (bash-like) look. Fixed-width font, no code
+   ligatures, so columns, tables and `ls`/`docker ps` output line up as in a
+   shell. The ID selector + !important beats the generic
+   `.virtual-agents-panel .operations-assistant .message-content` rule. */
+#persistentMessageContent {
+    font-family: "DejaVu Sans Mono", "Ubuntu Mono", "Cascadia Mono", Menlo,
+                 Consolas, "Liberation Mono", "Courier New", monospace !important;
+    font-size: 13.5px !important;
+    line-height: 1.45 !important;
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "calt" 0;
+    letter-spacing: 0;
+    tab-size: 8;
+    color: #e5e5e5 !important;
+    background: #0c0c0c !important;
+    padding: 0.6rem 0.8rem !important;
+    -webkit-font-smoothing: auto;
+}
+
 /* ---- Agentic AI send/stop icon button ---------------------------------- */
 .icon-send-btn {
     position: relative;
@@ -1300,6 +1319,14 @@ body {
 }
 .icon-send-btn.is-running:disabled {
     opacity: 0.75;
+}
+
+/* Shared rotation used by inline loading spinners (`animation: spin ...`),
+   e.g. the Virtual Agent "Processing..." overlay. Must be global: before, it
+   was only injected by JS for some overlays, so other spinners stood still. */
+@keyframes spin {
+    from { transform: rotate(0deg); }
+    to   { transform: rotate(360deg); }
 }
 
 @keyframes send-btn-spin {
