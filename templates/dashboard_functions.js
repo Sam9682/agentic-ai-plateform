@@ -1622,7 +1622,7 @@ function buildAgentControlTable(rows) {
         // Group header band: names the application once and carries the
         // application-level STOP control (enabled only for a real application).
         const groupStopBtn = hasApp
-            ? '<button class="btn btn-danger btn-small" onclick="stopAgentApplication(\'' + escapeHtml(group.application) + '\')">⛔ Stop</button>'
+            ? '<button class="btn btn-danger btn-small agent-stop-btn" onclick="stopAgentApplication(\'' + escapeHtml(group.application) + '\', this)">⛔ Stop</button>'
             : '<button class="btn btn-danger btn-small" disabled title="No application name">⛔ Stop</button>';
         html += '<tr style="background:#eef3f8; border-top:2px solid #cbd6e2;">'
             + '<td colspan="' + (COLSPAN - 1) + '" style="padding:6px 5px; font-weight:600;">'
@@ -1674,14 +1674,37 @@ function buildAgentControlTable(rows) {
  *
  * @param {string} applicationName - the row's application (compose project) name.
  */
-async function stopAgentApplication(applicationName) {
+async function stopAgentApplication(applicationName, button) {
     if (!applicationName) return;                       // guard (Req 3.4)
+    if (button && button.disabled) return;              // already stopping
     const content = document.getElementById('agentControlContent');
+    // Feedback lives on the clicked row: in a long table the top of
+    // #agentControlContent is usually scrolled out of view, which made a slow
+    // or failed STOP look like "nothing happens".
+    const cell = button && button.parentNode;
+    const originalLabel = button ? button.innerHTML : '';
+    function setStatus(html) {
+        if (!cell) return;
+        let status = cell.querySelector('.agent-stop-status');
+        if (!status) {
+            status = document.createElement('div');
+            status.className = 'agent-stop-status';
+            status.style.cssText = 'font-size:12px; margin-top:4px; max-width:320px; white-space:normal;';
+            cell.appendChild(status);
+        }
+        status.innerHTML = html;
+    }
     function showError(msg) {
-        if (content) {
-            content.insertAdjacentHTML('afterbegin',
-                '<p style="color:red;">⛔ Stop failed' + (msg ? ': ' + escapeHtml(msg) : '.') + '</p>');
-        }                                               // Req 3.6
+        const text = '⛔ Stop failed' + (msg ? ': ' + escapeHtml(msg) : '.');
+        if (button) { button.disabled = false; button.innerHTML = originalLabel; }
+        setStatus('<span style="color:#dc3545;">' + text + '</span>');
+        if (content) {                                  // Req 3.6 (no refresh)
+            content.insertAdjacentHTML('afterbegin', '<p style="color:red;">' + text
+                + ' (' + escapeHtml(applicationName) + ')</p>');
+        }
+        if (cell && typeof cell.scrollIntoView === 'function') {
+            cell.scrollIntoView({ block: 'nearest' });
+        }
     }
     const targets = (_agentControlState.rows || [])
         .filter(function (r) { return r.application === applicationName && r.containerId && r.serverId != null; })
@@ -1690,6 +1713,11 @@ async function stopAgentApplication(applicationName) {
         showError('no container found for ' + applicationName);
         return;
     }
+    if (button) {
+        button.disabled = true;
+        button.innerHTML = '⏳ Stopping…';
+    }
+    setStatus('<span style="color:#666;">Stopping ' + targets.length + ' container(s)…</span>');
     try {
         const response = await fetch('/api/agent-control/stop', {
             method: 'POST',
@@ -1702,9 +1730,11 @@ async function stopAgentApplication(applicationName) {
             showError((data && data.error) || ('HTTP ' + response.status));
             return;
         }
+        if (button) button.innerHTML = '✅ Stopped';
+        setStatus('<span style="color:#28a745;">Stopped, refreshing…</span>');
         await loadAgentControl();                       // refresh (Req 3.5)
     } catch (err) {
-        showError('');
+        showError((err && err.message) || 'network error');
     }
 }
 

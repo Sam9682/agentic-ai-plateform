@@ -175,31 +175,42 @@ def stop_containers():
 
     from ..database_postgres import db_manager
 
+    # Resolve each server IP once, from the DB (never from the client).
     server_ips = {}
-    results = []
-    all_ok = True
-    for server_id, ref in targets:
+    for server_id, _ref in targets:
         if server_id not in server_ips:
             row = db_manager.execute_query(
                 'SELECT server_ip FROM servers WHERE id = %s',
                 (server_id,), fetch_one=True,
             )
             server_ips[server_id] = row[0] if row else None
-        server_ip = server_ips[server_id]
+
+    def _stop_one(target):
+        server_id, ref = target
+        server_ip = server_ips.get(server_id)
         if not server_ip:
-            all_ok = False
-            results.append({'server_id': server_id, 'container_id': ref,
-                            'success': False, 'error': 'Unknown server'})
-            continue
+            return {'server_id': server_id, 'container_id': ref,
+                    'success': False, 'error': 'Unknown server'}
         try:
             ok, _out, err = svc.actuate(server_ip, ref, 'stop')
         except Exception as exc:  # noqa: BLE001 - report per container
             ok, err = False, str(exc)
         if not ok:
-            all_ok = False
             logger.error('docker stop %s on server %s failed: %s', ref, server_id, err)
-        results.append({'server_id': server_id, 'container_id': ref,
-                        'success': bool(ok), 'error': None if ok else (err or 'stop failed').strip()})
+        return {'server_id': server_id, 'container_id': ref,
+                'success': bool(ok), 'error': None if ok else (err or 'stop failed').strip()}
+
+    # Stop the containers concurrently: each ``docker stop`` can wait up to the
+    # container's grace period (10s by default) plus the SSH round trip, so a
+    # sequential loop over an application's containers kept the browser
+    # waiting with no visible result. Result order still follows the request.
+    if len(targets) == 1:
+        results = [_stop_one(targets[0])]
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+            results = list(pool.map(_stop_one, targets))
+    all_ok = all(r['success'] for r in results)
 
     if all_ok:
         return jsonify({'success': True, 'results': results}), 200
