@@ -1203,6 +1203,102 @@ body {
     transform: translateY(0);
 }
 
+/* ---- Agentic AI send/stop icon button ---------------------------------- */
+.input-controls:has(.icon-send-btn) {
+    justify-content: flex-end;
+    gap: 0.75rem;
+}
+
+.input-controls .icon-send-btn {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    background: var(--color-primary);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.input-controls .icon-send-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+}
+
+.icon-send-btn .icon-play { margin-left: 2px; }   /* optical centering */
+.icon-send-btn .icon-stop { display: none; }
+
+.input-controls .icon-send-btn.is-running {
+    background: #d9363e;
+}
+.input-controls .icon-send-btn.is-running:hover:not(:disabled) {
+    background: #b9282f;
+}
+.icon-send-btn.is-running .icon-play { display: none; }
+.icon-send-btn.is-running .icon-stop { display: block; }
+
+/* Spinning ring around the button while the agent is working */
+.icon-send-btn.is-running::before {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    border-radius: 50%;
+    border: 2px solid rgba(217, 54, 62, 0.25);
+    border-top-color: #d9363e;
+    border-right-color: #d9363e;
+    animation: send-btn-spin 0.9s linear infinite;
+    pointer-events: none;
+}
+
+/* Waiting for the stop request: slower, dimmer ring */
+.icon-send-btn.is-stopping::before {
+    animation-duration: 2s;
+    opacity: 0.6;
+}
+.input-controls .icon-send-btn.is-running:disabled {
+    opacity: 0.75;
+}
+
+@keyframes send-btn-spin {
+    to { transform: rotate(360deg); }
+}
+
+.agent-run-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    color: #222;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.agent-run-status[hidden] { display: none; }
+
+.agent-run-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #d9363e;
+    animation: agent-run-pulse 1.2s ease-in-out infinite;
+}
+
+.agent-run-timer { opacity: 0.75; }
+
+@keyframes agent-run-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50%      { opacity: 0.3; transform: scale(0.7); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .icon-send-btn.is-running::before,
+    .agent-run-dot { animation-duration: 3s; }
+}
+
 .virtual-agents-panel.collapsed .panel-content {
     display: none;
 }

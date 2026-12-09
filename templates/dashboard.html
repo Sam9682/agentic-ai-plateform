@@ -1148,8 +1148,17 @@
                             <label style="display: none;">
                                 <input type="checkbox" id="unifiedFilterLogs" checked> Filter logs
                             </label>
-                            <button id="unifiedSendBtn" class="send-btn" onclick="sendUnifiedMessage()" disabled>{{ get_text('send') }}</button>
-                            <button id="unifiedStopBtn" class="stop-btn" onclick="stopUnifiedProcess()" style="display:none;" disabled>{{ get_text('stop') }}</button>
+                            <span id="unifiedRunStatus" class="agent-run-status" aria-live="polite" hidden>
+                                <span class="agent-run-dot" aria-hidden="true"></span>
+                                <span id="unifiedRunStatusText">{{ get_text('agent_working') }}</span>
+                                <span id="unifiedRunTimer" class="agent-run-timer">0s</span>
+                            </span>
+                            <button id="unifiedSendBtn" class="send-btn icon-send-btn" onclick="sendUnifiedMessage()" disabled
+                                    title="{{ get_text('send') }} (Ctrl+Enter)" aria-label="{{ get_text('send') }}"
+                                    data-label-send="{{ get_text('send') }} (Ctrl+Enter)" data-label-stop="{{ get_text('stop') }}">
+                                <svg class="icon-play" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.52.85l12-7.5a1 1 0 0 0 0-1.7l-12-7.5A1 1 0 0 0 7 4.5z" fill="currentColor"/></svg>
+                                <svg class="icon-stop" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg>
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -3170,6 +3179,12 @@ function updateSendButtonState() {
     const selectedApp = document.getElementById('unifiedAppSelect').value;
     
     if (input && sendBtn) {
+        // While a request runs the button acts as STOP: keep it clickable
+        // until a stop has been requested.
+        if (sendBtn.classList.contains('is-running')) {
+            sendBtn.disabled = !!sendBtn.stopRequested;
+            return;
+        }
         const hasText = input.value.trim().length > 0;
         const hasApp = selectedApp.length > 0;
         sendBtn.disabled = !hasText || !hasApp;
@@ -3179,11 +3194,17 @@ function updateSendButtonState() {
 function sendUnifiedMessage() {
     const input = document.getElementById('unifiedInput');
     const sendBtn = document.getElementById('unifiedSendBtn');
+
+    // Same button toggles: ▶ sends, ■ stops the running request.
+    if (sendBtn && sendBtn.classList.contains('is-running')) {
+        stopUnifiedProcess();
+        return;
+    }
+
     const message = input.value.trim();
     if (!message) return;
-    
-    // Update button to show action is ongoing with timer
-    sendBtn.disabled = true;
+
+    // Switch button to the running (■ + spinner) state with timer
     startProcessingTimer(sendBtn);
     
     // Show loading overlay on virtual agent panel
@@ -3195,47 +3216,88 @@ function sendUnifiedMessage() {
     updateSendButtonState();
 }
 
+// The send button doubles as the stop control (R1.3/R1.4/R4.4): these keep
+// their names for the existing call sites and drive its "stop" state.
 function showStopControl() {
-    const stopBtn = document.getElementById('unifiedStopBtn');
-    if (stopBtn) { stopBtn.style.display = ''; stopBtn.disabled = false; }   // R1.3
+    const sendBtn = document.getElementById('unifiedSendBtn');
+    if (sendBtn) { sendBtn.stopRequested = false; sendBtn.disabled = false; }
 }
 
 function hideStopControl() {
-    const stopBtn = document.getElementById('unifiedStopBtn');
-    if (stopBtn) { stopBtn.style.display = 'none'; stopBtn.disabled = true; } // R1.4/R4.4
+    const sendBtn = document.getElementById('unifiedSendBtn');
+    if (sendBtn) sendBtn.stopRequested = false;
 }
 
 function stopUnifiedProcess() {
-    const stopBtn = document.getElementById('unifiedStopBtn');
-    if (stopBtn) stopBtn.disabled = true;           // prevent double-click
+    const sendBtn = document.getElementById('unifiedSendBtn');
+    if (!sendBtn || sendBtn.stopRequested) return;
+    sendBtn.stopRequested = true;                    // prevent double-click
+    sendBtn.disabled = true;
+    sendBtn.classList.add('is-stopping');
+    const statusText = document.getElementById('unifiedRunStatusText');
+    if (statusText) statusText.textContent = '{{ get_text("agent_stopping") }}';
+
+    const finish = () => {
+        // Normally the stream ends and resets the button; if it does not
+        // within a few seconds, reset it so the user is never stuck.
+        setTimeout(() => {
+            if (sendBtn.classList.contains('is-running')) {
+                hideVirtualAgentLoading();
+                stopProcessingTimer(sendBtn);
+                updateSendButtonState();
+            }
+        }, 5000);
+    };
     fetch('/api/stop_dev_ai_for_app', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'}
     })
     .then(r => r.json())
-    .then(() => { hideStopControl(); })             // R4.4
-    .catch(() => { hideStopControl(); });
+    .then(finish)
+    .catch(finish);
+}
+
+function formatElapsed(seconds) {
+    const minutes = Math.floor(seconds / 60);
+    return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
 }
 
 function startProcessingTimer(button) {
+    if (!button) return;
+    if (button.processingInterval) clearInterval(button.processingInterval);
     let seconds = 0;
-    button.innerHTML = '⏳ Processing... 0s';
-    
-    // Store the interval ID on the button element
+    const status = document.getElementById('unifiedRunStatus');
+    const statusText = document.getElementById('unifiedRunStatusText');
+    const timer = document.getElementById('unifiedRunTimer');
+
+    button.stopRequested = false;
+    button.disabled = false;
+    button.classList.remove('is-stopping');
+    button.classList.add('is-running');
+    button.title = button.dataset.labelStop || 'Stop';
+    button.setAttribute('aria-label', button.title);
+    if (statusText) statusText.textContent = '{{ get_text("agent_working") }}';
+    if (timer) timer.textContent = formatElapsed(0);
+    if (status) status.hidden = false;
+
     button.processingInterval = setInterval(() => {
         seconds++;
-        const minutes = Math.floor(seconds / 60);
-        const remainingSeconds = seconds % 60;
-        const timeStr = minutes > 0 ? `${minutes}m ${remainingSeconds}s` : `${seconds}s`;
-        button.innerHTML = `⏳ Processing... ${timeStr}`;
+        if (timer) timer.textContent = formatElapsed(seconds);
     }, 1000);
 }
 
 function stopProcessingTimer(button) {
-    if (button && button.processingInterval) {
+    if (!button) return;
+    if (button.processingInterval) {
         clearInterval(button.processingInterval);
         button.processingInterval = null;
     }
+    button.classList.remove('is-running', 'is-stopping');
+    button.stopRequested = false;
+    button.title = button.dataset.labelSend || 'Send';
+    button.setAttribute('aria-label', button.title);
+    const status = document.getElementById('unifiedRunStatus');
+    if (status) status.hidden = true;
 }
 
 function sendUnifiedMessageWithText(message) {
@@ -3249,7 +3311,6 @@ function sendUnifiedMessageWithText(message) {
         const sendBtn = document.getElementById('unifiedSendBtn');
         if (sendBtn) {
             stopProcessingTimer(sendBtn);
-            sendBtn.textContent = '{{ get_text("send") }}';
             updateSendButtonState();
         }
         return;
@@ -3264,7 +3325,6 @@ function sendUnifiedMessageWithText(message) {
         const sendBtn = document.getElementById('unifiedSendBtn');
         if (sendBtn) {
             stopProcessingTimer(sendBtn);
-            sendBtn.textContent = '{{ get_text("send") }}';
             updateSendButtonState();
         }
         return;
@@ -3311,7 +3371,6 @@ function sendUnifiedMessageWithText(message) {
                         const sendBtn = document.getElementById('unifiedSendBtn');
                         if (sendBtn) {
                             stopProcessingTimer(sendBtn);
-                            sendBtn.textContent = '{{ get_text("send") }}';
                             updateSendButtonState();
                         }
                         return;
@@ -3336,7 +3395,6 @@ function sendUnifiedMessageWithText(message) {
                                     const sendBtn = document.getElementById('unifiedSendBtn');
                                     if (sendBtn) {
                                         stopProcessingTimer(sendBtn);
-                                        sendBtn.textContent = '{{ get_text("send") }}';
                                         updateSendButtonState();
                                     }
                                 }
@@ -3355,7 +3413,6 @@ function sendUnifiedMessageWithText(message) {
             const sendBtn = document.getElementById('unifiedSendBtn');
             if (sendBtn) {
                 stopProcessingTimer(sendBtn);
-                sendBtn.textContent = '{{ get_text("send") }}';
                 updateSendButtonState();
             }
         });
@@ -3396,7 +3453,6 @@ function sendUnifiedMessageWithText(message) {
                         const sendBtn = document.getElementById('unifiedSendBtn');
                         if (sendBtn) {
                             stopProcessingTimer(sendBtn);
-                            sendBtn.textContent = '{{ get_text("send") }}';
                             updateSendButtonState();
                         }
                         const selectedApp = document.getElementById('unifiedAppSelect').value;
@@ -3425,7 +3481,6 @@ function sendUnifiedMessageWithText(message) {
                                     const sendBtn = document.getElementById('unifiedSendBtn');
                                     if (sendBtn) {
                                         stopProcessingTimer(sendBtn);
-                                        sendBtn.textContent = '{{ get_text("send") }}';
                                         updateSendButtonState();
                                     }
                                 }
@@ -3444,7 +3499,6 @@ function sendUnifiedMessageWithText(message) {
             const sendBtn = document.getElementById('unifiedSendBtn');
             if (sendBtn) {
                 stopProcessingTimer(sendBtn);
-                sendBtn.textContent = '{{ get_text("send") }}';
                 updateSendButtonState();
             }
         });
@@ -3500,7 +3554,6 @@ function sendUnifiedMessageWithText(message) {
                         const sendBtn = document.getElementById('unifiedSendBtn');
                         if (sendBtn) {
                             stopProcessingTimer(sendBtn);
-                            sendBtn.textContent = '{{ get_text("send") }}';
                             updateSendButtonState();
                         }
                         const selectedApp = document.getElementById('unifiedAppSelect').value;
@@ -3538,7 +3591,6 @@ function sendUnifiedMessageWithText(message) {
                                     const sendBtn = document.getElementById('unifiedSendBtn');
                                     if (sendBtn) {
                                         stopProcessingTimer(sendBtn);
-                                        sendBtn.textContent = '{{ get_text("send") }}';
                                         updateSendButtonState();
                                     }
                                 }
@@ -3558,7 +3610,6 @@ function sendUnifiedMessageWithText(message) {
                     const sendBtn = document.getElementById('unifiedSendBtn');
                     if (sendBtn) {
                         stopProcessingTimer(sendBtn);
-                        sendBtn.textContent = '{{ get_text("send") }}';
                         updateSendButtonState();
                     }
                 });
@@ -3574,7 +3625,6 @@ function sendUnifiedMessageWithText(message) {
             const sendBtn = document.getElementById('unifiedSendBtn');
             if (sendBtn) {
                 stopProcessingTimer(sendBtn);
-                sendBtn.textContent = '{{ get_text("send") }}';
                 updateSendButtonState();
             }
         });
