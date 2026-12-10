@@ -107,8 +107,13 @@ def create_app():
             is_admin = is_admin_user_id(session.get('user_id'))
         except Exception:
             is_admin = False
+        menu_flags = {}
+        if session.get('user_id'):
+            from .database_postgres import get_menu_flags
+            menu_flags = get_menu_flags()
         return {
             'is_admin': is_admin,
+            'menu_flags': menu_flags,
             'get_text': get_text,
             'current_lang': get_language(),
             'moment': lambda: datetime.now(),

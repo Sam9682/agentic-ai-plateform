@@ -22,7 +22,9 @@
                                 <a href="javascript:void(0)" onclick="showTab('agentControl')" id="navAgentControl">{{ get_text('control_of_applications') }}</a>
                                 {% if is_admin %}
                                 <a href="javascript:void(0)" onclick="showTab('appManagement')" id="navAppManagement">{{ get_text('applications_management') }}</a>
+                                {% if menu_flags.applications_orchestrator %}
                                 <a href="javascript:void(0)" onclick="showTab('orchestrator')" id="navAppOrchestrator">{{ get_text('applications_orchestrator') }}</a>
+                                {% endif %}
                                 <a href="javascript:void(0)" onclick="showTab('deployments')" id="navDeployments">{{ get_text('deployments_management') }}</a>
                                 {% endif %}
                             </div>
@@ -40,8 +42,12 @@
                         <div class="nav-dropdown">
                             <a href="javascript:void(0)" class="nav-dropdown-btn" id="navTooling" onclick="toggleNavDropdown('tooling')">{{ get_text('tooling') }} ▼</a>
                             <div class="nav-dropdown-content" id="navToolingDropdown">
+                                {% if menu_flags.sandbox %}
                                 <a href="javascript:void(0)" onclick="showTab('sandbox')" id="navSandbox">{{ get_text('sandbox') }}</a>
+                                {% endif %}
+                                {% if menu_flags.marketplace %}
                                 <a href="javascript:void(0)" onclick="showTab('marketplace')" id="navMarketplace">{{ get_text('marketplace') }}</a>
+                                {% endif %}
                                 <a href="javascript:void(0)" onclick="showTab('billing')" id="navBilling">{{ get_text('billing') }}</a>
                             </div>
                         </div>
@@ -105,15 +111,21 @@
                     <a href="javascript:void(0)" onclick="showTab('agentControl')">{{ get_text('control_of_applications') }}</a>
                     {% if is_admin %}
                     <a href="javascript:void(0)" onclick="showTab('appManagement')">{{ get_text('applications_management') }}</a>
+                    {% if menu_flags.applications_orchestrator %}
                     <a href="javascript:void(0)" onclick="showTab('orchestrator')">{{ get_text('applications_orchestrator') }}</a>
+                    {% endif %}
                     <a href="javascript:void(0)" onclick="showTab('deployments')">{{ get_text('deployments_management') }}</a>
                     {% endif %}
                     <span class="mobile-nav-group-label">{{ get_text('agents') }}</span>
                     <a href="javascript:void(0)" onclick="showTab('agentManagement')">{{ get_text('agent_management') }}</a>
                     <a href="javascript:void(0)" onclick="showTab('orchestratorServerless')">Serverless</a>
                     <span class="mobile-nav-group-label">{{ get_text('tooling') }}</span>
+                    {% if menu_flags.sandbox %}
                     <a href="javascript:void(0)" onclick="showTab('sandbox')">{{ get_text('sandbox') }}</a>
+                    {% endif %}
+                    {% if menu_flags.marketplace %}
                     <a href="javascript:void(0)" onclick="showTab('marketplace')">{{ get_text('marketplace') }}</a>
+                    {% endif %}
                     <a href="javascript:void(0)" onclick="showTab('billing')">{{ get_text('billing') }}</a>
                     <a href="javascript:void(0)" onclick="showTab('security')">🔐 {{ get_text('account_security') }}</a>
                     {% if is_admin %}

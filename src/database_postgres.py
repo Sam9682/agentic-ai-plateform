@@ -850,7 +850,10 @@ def init_db():
                 default_config = [
                     (None, 'agentic_engine', AI_ENGINE),
                     (None, 'agentic_command', ''),
-                    (None, 'runtime_type', 'runc')
+                    (None, 'runtime_type', 'runc'),
+                    (None, 'menu_applications_orchestrator', 'disabled'),
+                    (None, 'menu_sandbox', 'disabled'),
+                    (None, 'menu_marketplace', 'disabled')
                 ]
                 cursor.executemany('INSERT INTO configuration (parent, key, value) VALUES (%s, %s, %s)', default_config)
 
@@ -912,6 +915,32 @@ def get_config_value(key, parent=None, default_value=None):
         (key, parent, parent), fetch_one=True
     )
     return result[0] if result else default_value
+
+
+# Optional navigation menu entries that admins can toggle from Settings.
+# Maps the menu flag name exposed to templates -> top-level configuration key.
+# Every entry is disabled unless its configuration value is 'enabled'.
+MENU_FEATURE_KEYS = {
+    'applications_orchestrator': 'menu_applications_orchestrator',
+    'sandbox': 'menu_sandbox',
+    'marketplace': 'menu_marketplace',
+}
+
+
+def get_menu_flags():
+    """Return {flag: bool} for the optional menu entries (default: disabled)."""
+    flags = {name: False for name in MENU_FEATURE_KEYS}
+    try:
+        rows = db_manager.execute_query(
+            'SELECT key, value FROM configuration WHERE parent IS NULL AND key = ANY(%s)',
+            (list(MENU_FEATURE_KEYS.values()),), fetch_all=True
+        ) or []
+        values = {row[0]: row[1] for row in rows}
+        for name, key in MENU_FEATURE_KEYS.items():
+            flags[name] = str(values.get(key, '')).strip().lower() == 'enabled'
+    except Exception as e:
+        logger.warning("Could not load menu flags, defaulting to disabled: %s", e)
+    return flags
 
 
 def _sanitize_runtime_type(value):
