@@ -84,6 +84,95 @@ def _route_file_path(user_name: str, app_name: str) -> str:
     return os.path.join(TRAEFIK_DYNAMIC_DIR, f"app-{user_name}-{app_name}.yml")
 
 
+def _host_rule(domain: str) -> str:
+    """Return a Traefik host matcher for one or several comma-separated domains.
+
+    ``DOMAIN`` may hold several domains (e.g. ``"a.fr, b.com"``). A single
+    domain yields ``Host(`a.fr`)``; several yield ``Host(`a.fr`) || Host(`b.com`)``.
+    Passing the raw comma-separated string to ``Host()`` is invalid for Traefik.
+    """
+    domains = [d.strip() for d in (domain or "").split(",") if d.strip()]
+    return " || ".join(f"Host(`{d}`)" for d in domains)
+
+
+# ---------------------------------------------------------------------------
+# OAuth discovery routing (RFC 9728 / RFC 8414)
+# ---------------------------------------------------------------------------
+# An application that exposes a protected MCP endpoint at
+# ``/{user}/{app}/mcp`` is discovered by clients at the *domain root*:
+#
+#   /.well-known/oauth-protected-resource/{user}/{app}/mcp   (RFC 9728)
+#   /.well-known/oauth-authorization-server                  (RFC 8414)
+#
+# Those paths sit outside ``/{user}/{app}``, so without a dedicated router the
+# control-plane catch-all (Flask) answers 404. Every registered application
+# therefore gets one extra router for its own resource-metadata subtree. It
+# reuses the app's service and does NOT strip the path, because the app
+# publishes the metadata at the full well-known path. Nothing here is built
+# from the request: the routers are generated only from deployment-registry
+# rows, so an unknown identifier matches no router and still falls through to
+# the control plane (404), and the upstream can never be chosen by a client.
+#
+# The authorization server metadata is a single, domain-wide document (the
+# issuer is the site origin). The registered application that hosts it is named
+# by ``OAUTH_AUTHORIZATION_SERVER_APP`` (``user/app``); unset disables the route.
+_PRM_WELL_KNOWN = "/.well-known/oauth-protected-resource"
+_AS_WELL_KNOWN = "/.well-known/oauth-authorization-server"
+# Discovery documents are read-only. Anything else is left to the control plane.
+_DISCOVERY_METHODS = ("GET", "HEAD", "OPTIONS")
+# Identifiers are interpolated into Traefik rule strings (backtick-quoted), so
+# they must be a plain path segment: no backticks, slashes, quotes or spaces.
+_SAFE_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def _is_safe_identifier(value: str) -> bool:
+    return isinstance(value, str) and bool(_SAFE_IDENTIFIER.match(value)) and ".." not in value
+
+
+def _authorization_server_app() -> Optional[Tuple[str, str]]:
+    """Return ``(user, app)`` hosting the authorization server metadata, if configured."""
+    raw = (os.environ.get("OAUTH_AUTHORIZATION_SERVER_APP") or "").strip().strip("/")
+    if not raw:
+        return None
+    parts = raw.split("/")
+    if len(parts) != 2 or not all(_is_safe_identifier(p) for p in parts):
+        logger.error("Ignoring invalid OAUTH_AUTHORIZATION_SERVER_APP %r (expected 'user/app')", raw)
+        return None
+    return parts[0], parts[1]
+
+
+def _discovery_method_rule() -> str:
+    return "(" + " || ".join(f"Method(`{m}`)" for m in _DISCOVERY_METHODS) + ")"
+
+
+def _build_discovery_routers(user_name: str, app_name: str, host_rule: str) -> dict:
+    """Return the OAuth discovery routers for one application (may be empty)."""
+    if not (_is_safe_identifier(user_name) and _is_safe_identifier(app_name)):
+        logger.error("Skipping OAuth discovery routes for unsafe identifier %r/%r",
+                     user_name, app_name)
+        return {}
+    name = _router_name(user_name, app_name)
+    base = f"{_PRM_WELL_KNOWN}{_prefix_path(user_name, app_name)}"
+    methods = _discovery_method_rule()
+    # Path() + PathPrefix(base + "/") so that /admin/ai-haccp-other can never match.
+    routers = {
+        f"{name}-oauth-prm": {
+            "rule": (f"{host_rule} && (Path(`{base}`) || PathPrefix(`{base}/`)) && {methods}"),
+            "entryPoints": ["websecure"],
+            "service": name,
+            "tls": {},
+        }
+    }
+    if _authorization_server_app() == (user_name, app_name):
+        routers[f"{name}-oauth-as"] = {
+            "rule": f"{host_rule} && Path(`{_AS_WELL_KNOWN}`) && {methods}",
+            "entryPoints": ["websecure"],
+            "service": name,
+            "tls": {},
+        }
+    return routers
+
+
 def _build_route_config(user_name: str, app_name: str, backend_host: str,
                         backend_port: int, domain: str) -> dict:
     """Build the Traefik dynamic-config dict for one application route.
@@ -97,18 +186,24 @@ def _build_route_config(user_name: str, app_name: str, backend_host: str,
     name = _router_name(user_name, app_name)
     prefix = _prefix_path(user_name, app_name)
     strip_mw = f"{name}-strip"
+    host_rule = _host_rule(domain)
+    if "||" in host_rule:
+        host_rule = f"({host_rule})"
+
+    routers = {
+        name: {
+            "rule": f"{host_rule} && PathPrefix(`{prefix}`)",
+            "entryPoints": ["websecure"],
+            "service": name,
+            "middlewares": [strip_mw],
+            "tls": {},
+        }
+    }
+    routers.update(_build_discovery_routers(user_name, app_name, host_rule))
 
     return {
         "http": {
-            "routers": {
-                name: {
-                    "rule": f"Host(`{domain}`) && PathPrefix(`{prefix}`)",
-                    "entryPoints": ["websecure"],
-                    "service": name,
-                    "middlewares": [strip_mw],
-                    "tls": {},
-                }
-            },
+            "routers": routers,
             "middlewares": {
                 strip_mw: {
                     "stripPrefix": {
@@ -198,14 +293,32 @@ def _delete_route_file(path: str) -> bool:
         return False
 
 
+def _parse_single_host_url(user_appli_url: str):
+    """Parse a stored application URL, keeping only the first domain.
+
+    Stored URLs may embed the multi-valued platform ``DOMAIN`` (e.g.
+    ``https://a.fr, b.com/admin/app``). A backend URL can only name one host,
+    so everything after the first comma in the authority is dropped.
+    """
+    raw = user_appli_url.strip().rstrip('/')
+    scheme, sep, rest = raw.partition("://")
+    if not sep:
+        scheme, rest = "https", raw
+    authority, slash, path = rest.partition("/")
+    if "," in authority:
+        # "a.fr, b.com:6232" -> keep "a.fr", but preserve a trailing port.
+        first, _, tail = authority.partition(",")
+        port = tail.rsplit(":", 1)[1] if ":" in tail else ""
+        authority = f"{first.strip()}:{port.strip()}" if port.strip().isdigit() else first.strip()
+    return urlparse(f"{scheme}://{authority}{slash}{path}")
+
+
 def _host_from_url(user_appli_url: str) -> Optional[str]:
     """Extract the hostname from a stored application URL."""
     if not user_appli_url:
         return None
-    raw = user_appli_url.rstrip('/')
-    raw_for_parse = raw if "://" in raw else f"https://{raw}"
     try:
-        return urlparse(raw_for_parse).hostname
+        return _parse_single_host_url(user_appli_url).hostname
     except ValueError:
         return None
 
@@ -214,10 +327,8 @@ def _host_and_port_from_url(user_appli_url: str) -> Tuple[Optional[str], Optiona
     """Extract (hostname, port) from a stored application URL."""
     if not user_appli_url:
         return (None, None)
-    raw = user_appli_url.rstrip('/')
-    raw_for_parse = raw if "://" in raw else f"https://{raw}"
     try:
-        parsed = urlparse(raw_for_parse)
+        parsed = _parse_single_host_url(user_appli_url)
         return (parsed.hostname, parsed.port)
     except ValueError:
         return (None, None)
@@ -782,6 +893,28 @@ def build_tls_config(domains) -> dict:
     }
 
 
+def _has_valid_cert(domain: str) -> bool:
+    """Return False when a domain's cert/key files are missing or not PEM.
+
+    Traefik logs ``failed to find any PEM data`` for such entries, so they are
+    left out of ``tls.yml`` (Traefik then serves its default certificate for
+    that domain). The check is skipped when ``TRAEFIK_SSL_DIR`` is not visible
+    from this process (docker mode, where it is a container path).
+    """
+    if not os.path.isdir(TRAEFIK_SSL_DIR):
+        return True
+    for fname in ("fullchain_domain.crt", "privateKey_domain.key"):
+        path = os.path.join(TRAEFIK_SSL_DIR, domain, fname)
+        try:
+            with open(path, "r", errors="ignore") as f:
+                if "-----BEGIN" not in f.read():
+                    raise ValueError("no PEM data")
+        except (OSError, ValueError) as e:
+            logger.warning("Skipping TLS entry for %s: %s (%s)", domain, path, e)
+            return False
+    return True
+
+
 def _tls_file_path() -> str:
     """Return the path of the TLS dynamic config file (``tls.yml``)."""
     return os.path.join(TRAEFIK_DYNAMIC_DIR, "tls.yml")
@@ -821,5 +954,6 @@ def write_tls_config(domains=None) -> bool:
     """
     if domains is None:
         domains = _configured_domains()
+    domains = [d for d in domains if _has_valid_cert(d)]
     config = build_tls_config(domains)
     return _write_yaml_atomic(_tls_file_path(), config)

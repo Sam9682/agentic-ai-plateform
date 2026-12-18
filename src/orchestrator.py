@@ -511,11 +511,17 @@ class LightOrchestrator:
         """
         router = f"{user_name}-{app_name}" if user_name else app_name
         prefix = f"/{user_name}/{app_name}" if user_name else f"/{app_name}"
+        # DOMAIN may be a comma-separated list; Host() takes a single hostname.
+        hosts = " || ".join(
+            f"Host(`{d.strip()}`)" for d in str(DOMAIN).split(",") if d.strip()
+        )
+        if "||" in hosts:
+            hosts = f"({hosts})"
         return {
             "traefik.enable": "true",
             "traefik.docker.network": TRAEFIK_SHARED_NETWORK,
             f"traefik.http.routers.{router}.rule":
-                f"Host(`{DOMAIN}`) && PathPrefix(`{prefix}`)",
+                f"{hosts} && PathPrefix(`{prefix}`)",
             f"traefik.http.routers.{router}.entrypoints": "websecure",
             f"traefik.http.routers.{router}.tls": "true",
             f"traefik.http.routers.{router}.middlewares": f"{router}-strip",

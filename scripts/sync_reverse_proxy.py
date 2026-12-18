@@ -6,6 +6,10 @@ import os
 # Add parent directory to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# Load secrets/DB credentials from .env before the config layer is imported
+from dotenv import load_dotenv
+load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.env'))
+
 from src.database_postgres import db_manager
 from src.frontend_manager import sync_all_locations
 
