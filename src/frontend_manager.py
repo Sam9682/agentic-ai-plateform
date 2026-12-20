@@ -161,7 +161,18 @@ def _build_discovery_routers(user_name: str, app_name: str, host_rule: str) -> d
             "entryPoints": ["websecure"],
             "service": name,
             "tls": {},
-        }
+        },
+        # RFC 8414 section 3.1: an application whose issuer is its own prefix
+        # (https://host/{user}/{app}) is discovered at
+        # /.well-known/oauth-authorization-server/{user}/{app}. Exact Path() only,
+        # so several applications can each run their own authorization server.
+        f"{name}-oauth-as-path": {
+            "rule": (f"{host_rule} && Path(`{_AS_WELL_KNOWN}{_prefix_path(user_name, app_name)}`)"
+                     f" && {methods}"),
+            "entryPoints": ["websecure"],
+            "service": name,
+            "tls": {},
+        },
     }
     if _authorization_server_app() == (user_name, app_name):
         routers[f"{name}-oauth-as"] = {
