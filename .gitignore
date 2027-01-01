@@ -58,6 +58,7 @@ traefik/dynamic/secondary-domains.yml
 conf/traefik.yml
 
 # Database backups
+softfluid/
 softfluid/db/backup/
 
 # skills
